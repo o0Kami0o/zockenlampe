@@ -1,0 +1,40 @@
+# Zocken-Lampe
+
+Zwei WLAN-Lampen (ESP32, 1,3"-LCD ST7789, WS2812-Ring, Buzzer, Knopf):
+Knopfdruck bei der einen, und bei der anderen leuchtet "Bock zu zocken?".
+Nachrichten laufen ueber einen MQTT-Server (zurzeit EMQX Serverless).
+
+## Ordner
+
+| Ordner | Inhalt |
+|---|---|
+| `zockenlampe/` | Lampen-Programm (Arduino, Board `esp32:esp32:esp32`, eigene `partitions.csv`) |
+| `firmware/` | Update-Liste `manifest.json` und die Update-Dateien (`.bin`) |
+| `werkzeug/` | `lampe.mjs`: Lampen vom Laptop aus steuern (Status, Befehle, Fern-Log) |
+
+Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf der Lampe gespeichert.
+
+## Update ausrollen
+
+1. In `zockenlampe/zockenlampe.ino` die `FW_VERSION` erhoehen.
+2. Bauen:
+   `arduino-cli compile --fqbn esp32:esp32:esp32 --build-property upload.maximum_size=1835008 --output-dir build zockenlampe`
+3. `build/zockenlampe.ino.bin` als `firmware/zockenlampe-VERSION.bin` ablegen und in `firmware/manifest.json`
+   Version, Link und SHA-256 eintragen.
+4. Committen und pushen. Die Lampen holen sich das Update innerhalb von 6 Stunden,
+   sofort mit `node werkzeug/lampe.mjs cmd 1 '{"update_pruefen":true}'`.
+
+## Befehle an `zockenlampe/lampeX/cmd`
+
+| Befehl | Wirkung |
+|---|---|
+| `{"ping":true}` | Status neu senden |
+| `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
+| `{"update_pruefen":true}` | Update-Liste sofort pruefen |
+| `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass` |
+| `{"neustart":true}` | Neustart |
+
+Neue Server-Daten (`host`, `port`, `tls`, `user`, `pass`) werden 3 Minuten probiert;
+klappt die Verbindung nicht, gelten wieder die alten. Eine neue Programmversion,
+die 5 Minuten lang das Internet nicht erreicht, wird automatisch durch die alte ersetzt.

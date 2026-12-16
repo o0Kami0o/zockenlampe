@@ -1,0 +1,4 @@
+# Zugangsdaten und Werkzeug-Abhaengigkeiten nie veroeffentlichen
+.zugang.json
+node_modules/
+build/
