@@ -15,7 +15,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.1.3"
+#define FW_VERSION "1.1.4"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -412,10 +412,14 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["log"].is<bool>()) { fernLog = d["log"]; logf("Fern-Log %s, v%s\n", fernLog ? "an" : "aus", FW_VERSION); }
 }
 
-void mqttEmpfang(char* topic, byte* payload, unsigned int len) {
+void mqttEmpfang(char* topicPuffer, byte* payload, unsigned int len) {
+  // Thema und Inhalt liegen im Puffer der MQTT-Bibliothek, den jedes publish() (z. B. das
+  // Fern-Log) ueberschreibt. Deshalb zuerst kopieren: String-Kopie fuer das Thema,
+  // const char* sorgt dafuer, dass ArduinoJson die Texte ebenfalls kopiert.
+  String topic = topicPuffer;
   JsonDocument d;
-  if (deserializeJson(d, payload, len)) { logf("Kein JSON auf %s\n", topic); return; }
-  logf("Empfangen auf %s\n", topic);
+  if (deserializeJson(d, (const char*)payload, len)) { logf("Kein JSON auf %s\n", topic.c_str()); return; }
+  logf("Empfangen auf %s\n", topic.c_str());
   if (tIn == topic) nachrichtEmpfangen(d);
   else if (tCmd == topic) befehlEmpfangen(d);
   else if (tPartnerStatus == topic) {
