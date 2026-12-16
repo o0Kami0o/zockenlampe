@@ -15,7 +15,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.1.3"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -453,6 +453,7 @@ void fortschritt(int prozent) {
 // Baut eine HTTP(S)-Verbindung auf; HTTPS wird mit der eingebauten Zertifikats-Sammlung geprueft.
 bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach, const String& url) {
   sicher.useBuiltinCACertBundle();
+  sicher.setHandshakeTimeout(20);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(15000);
   return url.startsWith("https") ? http.begin(sicher, url) : http.begin(einfach, url);
@@ -524,11 +525,12 @@ bool update(const char* url, const char* sha) {
 // Update-Liste im Netz: {"version":"1.2.0","url":"https://.../zockenlampe.bin","sha256":"..."}
 // Funktioniert auch, wenn der MQTT-Server weg ist. Andere Versionsnummer = installieren.
 bool manifestPruefen(bool installieren) {
-  if (!cfg.manifest.length() || WiFi.status() != WL_CONNECTED) return false;
+  logf("Update-Liste pruefen: %s\n", cfg.manifest.c_str());
+  if (!cfg.manifest.length() || WiFi.status() != WL_CONNECTED) { logf("Update-Liste: kein Link oder kein WLAN\n"); return false; }
   WiFiClientSecure sicher;
   WiFiClient einfach;
   HTTPClient http;
-  if (!httpOeffnen(http, sicher, einfach, cfg.manifest)) return false;
+  if (!httpOeffnen(http, sicher, einfach, cfg.manifest)) { logf("Update-Liste: Link ungueltig\n"); return false; }
   int code = http.GET();
   if (code != 200) {
     logf("Update-Liste: HTTP %d\n", code);
