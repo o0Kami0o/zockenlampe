@@ -311,4 +311,5 @@ void dcNeustart() {
   dcWartezeit = 30000;
   dcNaechsterVersuch = millis() + 1000;
   partnerSpiel = "";
+  dcZustand = cfg.dcToken.length() && cfg.dcUser.length() ? "verbinde" : "aus";
 }
