@@ -4,7 +4,6 @@
 // einem Rutsch ans Display geschickt. So flackert nichts, auch wenn sich alles bewegt.
 // Farben: Index 0..215 = fester Farbwuerfel (6 Stufen je Grundfarbe), 216..247 = Verlauf des
 // Himmels, 248..255 = Sonderfarben der jeweiligen Szene.
-// Der Zwischenspeicher existiert nur in Ruhe; fuer Animationen und Updates wird er freigegeben.
 
 uint16_t PAL[256];
 GFXcanvas8* leinwand = nullptr;
@@ -34,49 +33,61 @@ void himmel(GFXcanvas8& c, int y0, int y1) {
   for (int y = y0; y < y1; y++) c.drawFastHLine(0, y, 240, VERLAUF + (y - y0) * 32 / (y1 - y0));
 }
 
-// Ein fester Bildspeicher fuer alles (86,4 KB), einmal beim Start geholt.
-// Ruhebild (8 Bit, 240x240) und Animationen (16 Bit, 240x180) teilen ihn sich abwechselnd.
-// Staendiges Holen und Freigeben wuerde den Speicher zerstueckeln.
+// Ein fester Bildspeicher fuer alles (57,6 KB), einmal beim Start geholt.
+// Ruhebild (240x240) und Animationen (240x180) teilen ihn sich abwechselnd, beide mit 8-Bit-Farbnummern.
+// Staendiges Holen und Freigeben wuerde den Speicher zerstueckeln, und fuer die verschluesselten
+// Verbindungen (Server, Updates) muss genug frei bleiben.
 class Leinwand8 : public GFXcanvas8 {
  public:
-  Leinwand8(uint8_t* b) : GFXcanvas8(240, 240, false) { buffer = b; }
+  Leinwand8(uint8_t* b, int w, int h) : GFXcanvas8(w, h, false) { buffer = b; }
 };
-class Leinwand16 : public GFXcanvas16 {
+// Animationen malen mit normalen 16-Bit-Farben; diese Leinwand rechnet sie in den Farbwuerfel um.
+class Leinwand565 : public Leinwand8 {
  public:
-  Leinwand16(uint16_t* b) : GFXcanvas16(ANIM_W, ANIM_H, false) { buffer = b; }
+  Leinwand565(uint8_t* b) : Leinwand8(b, ANIM_W, ANIM_H) {}
+  static uint8_t nr(uint16_t c) {
+    return FB(((c >> 11) & 31) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31);
+  }
+  void drawPixel(int16_t x, int16_t y, uint16_t c) override { GFXcanvas8::drawPixel(x, y, nr(c)); }
+  void fillScreen(uint16_t c) override { GFXcanvas8::fillScreen(nr(c)); }
+  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override { GFXcanvas8::drawFastVLine(x, y, h, nr(c)); }
+  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override { GFXcanvas8::drawFastHLine(x, y, w, nr(c)); }
 };
 uint8_t* bildspeicher = nullptr;
-GFXcanvas16* animLeinwand = nullptr;
+Adafruit_GFX* animLeinwand = nullptr;
 
 void bildspeicherHolen() {
   if (bildspeicher) return;
-  bildspeicher = (uint8_t*)malloc(ANIM_W * ANIM_H * 2);
+  bildspeicher = (uint8_t*)malloc(240 * 240);
   if (!bildspeicher) { Serial.println("Kein Bildspeicher!"); return; }
-  leinwand = new Leinwand8(bildspeicher);
+  leinwand = new Leinwand8(bildspeicher, 240, 240);
   leinwand->cp437(true);
-  animLeinwand = new Leinwand16((uint16_t*)bildspeicher);
+  animLeinwand = new Leinwand565(bildspeicher);
   paletteGrund();
 }
 
 void bildspeicherFrei() {
-  delete leinwand; leinwand = nullptr;      // Leinwand8/16 besitzen den Speicher nicht
+  delete leinwand; leinwand = nullptr;  // die Leinwaende besitzen den Speicher nicht
   delete animLeinwand; animLeinwand = nullptr;
   free(bildspeicher); bildspeicher = nullptr;
 }
 
-bool leinwandHolen() { return leinwand != nullptr; }
-
-void leinwandZeigen() {
+// 8-Bit-Bild ueber die Palette ans Display schicken
+void pixelSchieben(const uint8_t* b, int w, int h) {
   static uint16_t zeile[240];
-  uint8_t* b = leinwand->getBuffer();
   tft.startWrite();
-  tft.setAddrWindow(0, 0, 240, 240);
-  for (int y = 0; y < 240; y++) {
-    for (int x = 0; x < 240; x++) zeile[x] = PAL[b[y * 240 + x]];
-    tft.writePixels(zeile, 240, true, false);
+  tft.setAddrWindow(0, 0, w, h);
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) zeile[x] = PAL[b[y * w + x]];
+    tft.writePixels(zeile, w, true, false);
   }
   tft.endWrite();
 }
+void animZeigen() { pixelSchieben(bildspeicher, ANIM_W, ANIM_H); }
+
+bool leinwandHolen() { return leinwand != nullptr; }
+
+void leinwandZeigen() { pixelSchieben(bildspeicher, 240, 240); }
 
 // ---------- Szenen ----------
 const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer"};

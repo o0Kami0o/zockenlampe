@@ -15,7 +15,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.4.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -36,7 +36,8 @@
 #include "standard.h"
 #include "anim.h"
 // Bildspeicher (siehe ruhebild.ino)
-extern GFXcanvas16* animLeinwand;
+extern Adafruit_GFX* animLeinwand;
+void animZeigen();
 void bildspeicherHolen();
 void bildspeicherFrei();
 
@@ -472,7 +473,7 @@ void benachrichtigen(const String& text) {
 // ---------- Animationen abspielen (Figuren in anim.h) ----------
 const int ANIM_W = 240, ANIM_H = 180;  // Bildflaeche; darunter steht der Text
 
-void figurMalen(GFXcanvas16& cv, const Figur& f, int x0, int y0, int s, uint16_t bg) {
+void figurMalen(Adafruit_GFX& cv, const Figur& f, int x0, int y0, int s, uint16_t bg) {
   for (int y = 0; y < f.h; y++) {
     const char* z = f.zeilen[y];
     for (int x = 0; z[x]; x++) {
@@ -488,7 +489,7 @@ uint32_t hashZahl(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *
 struct Funke { float x, y, vx, vy; uint16_t f; int16_t leben; };
 Funke funken[90];
 
-void bildZeichnen(GFXcanvas16& cv, const char* name, uint32_t t) {
+void bildZeichnen(Adafruit_GFX& cv, const char* name, uint32_t t) {
   if (!strcmp(name, "katze")) {
     uint16_t bg = (t / 400) % 2 ? RGB(90, 20, 120) : RGB(20, 40, 120);  // Disco
     cv.fillScreen(bg);
@@ -640,7 +641,7 @@ void spielAnimation(const char* name, const String& von) {
   for (auto& a : ANIMS) if (!strcmp(a.name, name)) info = &a;
   if (!info) { logf("Unbekannte Animation: %s\n", name); return; }
   setzeModus(ANZEIGE);
-  GFXcanvas16* cv = animLeinwand;
+  Adafruit_GFX* cv = animLeinwand;
   if (!cv) {  // zu wenig Speicher: nur Text zeigen
     logf("Animation: kein Speicher\n");
     bildNachricht(0x780F, toLcd(info->titel), von, "kurz druecken = OK");
@@ -655,7 +656,7 @@ void spielAnimation(const char* name, const String& von) {
     esp_task_wdt_reset();
     uint32_t t = millis() - start;
     bildZeichnen(*cv, name, t);
-    tft.drawRGBBitmap(0, 0, cv->getBuffer(), ANIM_W, ANIM_H);
+    animZeigen();
     for (int i = 0; i < RING_LEDS; i++)  // Regenbogen im Ring
       ring.setPixelColor(i, ring.gamma32(ring.ColorHSV((t * 40 + i * 65536 / RING_LEDS) & 0xFFFF)));
     ring.show();
