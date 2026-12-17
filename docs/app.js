@@ -10,7 +10,7 @@ const ANIM_QUELLE = "https://raw.githubusercontent.com/o0Kami0o/zockenlampe/main
 const KONTINGENT_MIN = 1_000_000;
 const KONTINGENT_MB = 1024;
 
-// Welche Figuren die Vorschau fuer jede Animation zeigt (Namen aus anim.h)
+// Welche Figuren die Vorschau fuer jede Animation zeigt (Namen aus anim.h); leer = Schrift
 const VORSCHAU = {
   katze: ["KATZE_A", "KATZE_B"],
   controller: ["PAD_A", "PAD_B"],
@@ -18,16 +18,48 @@ const VORSCHAU = {
   herz: ["HERZ"],
   pizza: ["PIZZA"],
   zzz: ["MOND"],
+  rakete: ["RAKETE"],
+  pokal: ["POKAL"],
+  geist: ["GEIST"],
+  go: [],
 };
+const VORSCHAU_TEXT = { gg: "GG", go: "GO" };
+
+const STATUS = [
+  ["", "nichts"],
+  ["zockt", "Zocke gerade"],
+  ["gleich", "Bin gleich da"],
+  ["keine_zeit", "Keine Zeit"],
+  ["schlaeft", "Schlafe"],
+];
+const STATUS_TEXT = { zockt: "zockt gerade", gleich: "ist gleich da", keine_zeit: "hat keine Zeit", schlaeft: "schläft" };
+const HINTERGRUENDE = [
+  ["sterne", "Sternenhimmel"],
+  ["stadt", "Stadt bei Nacht"],
+  ["sonne", "Retro-Sonne"],
+  ["aquarium", "Aquarium"],
+  ["regen", "Gewitter"],
+  ["feuer", "Lagerfeuer"],
+  ["zufall", "Jeden Tag anders"],
+];
+const RING = [
+  ["aus", "Aus"],
+  ["an", "Dauerlicht"],
+  ["atmen", "Atmen"],
+  ["kerze", "Kerze"],
+  ["regenbogen", "Regenbogen"],
+];
 
 const $ = (s) => document.querySelector(s);
 const zugang = JSON.parse(localStorage.getItem("zugang") || "null");
-const lampen = { 1: {}, 2: {} };
+// Letzter bekannter Stand beider Lampen: der Server ersetzt ihn beim Abschalten durch {"online":false}
+const lampen = Object.assign({ 1: {}, 2: {} }, JSON.parse(localStorage.getItem("lampen") || "{}"));
 let client = null;
 let logLampe = null;
 
 const ich = () => Number(zugang?.nr || 1);
 const anderer = () => (ich() === 1 ? 2 : 1);
+const ziel = () => Number($("#ziel-lampe").value || ich());
 const lampenName = (n) => lampen[n].name || `Lampe ${n}`;
 
 // ---------- kleine Helfer ----------
@@ -45,20 +77,82 @@ function verbindungAnzeigen(text, art = "") {
   v.className = "status-zeile " + art;
 }
 
-function uhrzeit() {
-  return new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const zeitText = (ms) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+function wannText(sek) {
+  const d = new Date(sek * 1000), heute = new Date();
+  const gestern = new Date(Date.now() - 864e5);
+  if (d.toDateString() === heute.toDateString()) return `heute ${zeitText(d)}`;
+  if (d.toDateString() === gestern.toDateString()) return `gestern ${zeitText(d)}`;
+  return d.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) + " " + zeitText(d);
 }
 
-function feedEintrag(text) {
-  const feed = $("#feed");
-  if (feed.dataset.leer !== "nein") { feed.textContent = ""; feed.dataset.leer = "nein"; }
-  const li = document.createElement("li");
-  const time = document.createElement("time");
-  time.textContent = uhrzeit();
-  li.append(time, text);
-  feed.prepend(li);
-  while (feed.children.length > 30) feed.lastChild.remove();
+function knopf(text, klasse, beiKlick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  if (klasse) b.className = klasse;
+  b.textContent = text;
+  b.addEventListener("click", beiKlick);
+  return b;
 }
+
+// ---------- Verlauf (bleibt auf dem Geraet) ----------
+const verlauf = JSON.parse(localStorage.getItem("verlauf") || "[]");
+function verlaufZeigen() {
+  const feed = $("#feed");
+  feed.textContent = "";
+  if (!verlauf.length) {
+    const li = document.createElement("li");
+    li.textContent = "Noch nichts passiert.";
+    feed.append(li);
+    return;
+  }
+  for (const e of verlauf) {
+    const li = document.createElement("li");
+    const time = document.createElement("time");
+    time.dateTime = new Date(e.t).toISOString();
+    time.textContent = new Date(e.t).toDateString() === new Date().toDateString()
+      ? zeitText(e.t)
+      : new Date(e.t).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) + " " + zeitText(e.t);
+    li.append(time, e.text);
+    feed.append(li);
+  }
+}
+function verlaufEintrag(text) {
+  verlauf.unshift({ t: Date.now(), text });
+  verlauf.length = Math.min(verlauf.length, 60);
+  localStorage.setItem("verlauf", JSON.stringify(verlauf));
+  verlaufZeigen();
+}
+
+// ---------- Ton, Vibration, Systemmeldung bei eingehenden Nachrichten ----------
+let audio = null;
+const signalAn = () => localStorage.getItem("signal") !== "aus";
+function piepen() {
+  try {
+    audio ??= new AudioContext();
+    const t0 = audio.currentTime;
+    [660, 880, 1320].forEach((f, i) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "square";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.06, t0 + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.12 + 0.11);
+      o.connect(g).connect(audio.destination);
+      o.start(t0 + i * 0.12);
+      o.stop(t0 + i * 0.12 + 0.12);
+    });
+  } catch {}
+}
+async function melden(titel, text) {
+  if (!signalAn()) return;
+  piepen();
+  navigator.vibrate?.([120, 80, 120]);
+  if (document.visibilityState === "visible" || window.Notification?.permission !== "granted") return;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  reg?.showNotification(titel, { body: text, icon: "icon-192.png", tag: "zockenlampe" });
+}
+// Browser erlauben Ton erst nach einer Beruehrung: beim ersten Tippen vorbereiten
+addEventListener("pointerdown", () => { audio ??= new AudioContext(); audio.resume(); }, { once: true });
 
 // ---------- Verbindung ----------
 function verbinden() {
@@ -73,7 +167,7 @@ function verbinden() {
     connectTimeout: 10000,
   });
   client.on("connect", () => {
-    verbindungAnzeigen(`Verbunden als Lampe ${ich()}`, "ok");
+    verbindungAnzeigen(`Verbunden als ${lampenName(ich())}`, "ok");
     client.subscribe([`${THEMA}/+/status`, `${THEMA}/lampe1/in`, `${THEMA}/lampe2/in`, `${THEMA}/+/log`]);
   });
   client.on("reconnect", () => verbindungAnzeigen("Verbindung weg, versuche erneut ...", "fehler"));
@@ -90,7 +184,8 @@ function verbinden() {
   client.on("message", nachrichtVerarbeiten);
 }
 
-function nachrichtVerarbeiten(topic, buf) {
+let ersteStatus = true;
+function nachrichtVerarbeiten(topic, buf, paket) {
   const [, lampe, art] = topic.split("/");
   const n = Number(lampe.replace("lampe", ""));
   if (art === "log") {
@@ -104,21 +199,23 @@ function nachrichtVerarbeiten(topic, buf) {
   let d;
   try { d = JSON.parse(buf.toString()); } catch { return; }
   if (art === "status" && lampen[n]) {
-    lampen[n] = d;
-    lampenZeigen();
-    verbrauchZeigen();
-    versionZeigen();
-  } else if (art === "in") {
+    lampen[n] = { ...lampen[n], ...d };
+    if (!d.online) lampen[n].online = false;
+    localStorage.setItem("lampen", JSON.stringify(lampen));
+    allesZeigen();
+  } else if (art === "in" && !paket?.retain) {
     const an = lampenName(n);
     const von = d.von || "?";
     const was = {
       anfrage: "Bock zu zocken?",
-      dabei: "Bin dabei!",
+      dabei: d.termin ? `Bin dabei, um ${d.termin}!` : "Bin dabei!",
       nein: "Heute nicht",
       text: `„${d.text || ""}“`,
       anim: `Animation ${d.name || ""}`,
+      termin: `Zocken um ${d.zeit}?`,
     }[d.typ] || d.typ;
-    feedEintrag(`${von} → ${an}: ${was}`);
+    verlaufEintrag(`${von} → ${an}: ${was}`);
+    if (n === ich()) melden(`${von}: ${was}`, `auf ${an}`);
   }
 }
 
@@ -130,8 +227,62 @@ function senden(thema, obj) {
 
 const anPartner = (obj) => senden(`lampe${anderer()}/in`, { von: lampenName(ich()), ...obj });
 const befehl = (n, obj) => senden(`lampe${n}/cmd`, obj);
+function config(n, obj, text) {
+  if (!befehl(n, { config: obj })) return;
+  Object.assign(lampen[n], obj);  // sofort zeigen; die Lampe bestaetigt mit ihrem Status
+  allesZeigen();
+  if (text) toast(text);
+}
+
+// ---------- Reiter ----------
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+function reiterWaehlen(tab, fokus = false) {
+  for (const t of tabs) {
+    const an = t === tab;
+    t.setAttribute("aria-selected", an);
+    t.tabIndex = an ? 0 : -1;
+    document.querySelector(`[aria-labelledby="${t.id}"]`).hidden = !an;
+  }
+  if (fokus) tab.focus();
+  localStorage.setItem("reiter", tab.id);
+  scrollTo({ top: 0 });
+}
+for (const t of tabs) {
+  t.addEventListener("click", () => reiterWaehlen(t));
+  t.addEventListener("keydown", (e) => {
+    const i = tabs.indexOf(t);
+    const neu = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (neu === undefined) return;
+    e.preventDefault();
+    reiterWaehlen(tabs[(neu + tabs.length) % tabs.length], true);
+  });
+}
+const gemerkt = document.getElementById(localStorage.getItem("reiter"));
+if (gemerkt && tabs.includes(gemerkt)) reiterWaehlen(gemerkt);
 
 // ---------- Anzeige ----------
+function allesZeigen() {
+  partnerZeigen();
+  lampenZeigen();
+  terminZeigen();
+  fernbedienungFuellen();
+  verbrauchZeigen();
+  versionZeigen();
+}
+
+function partnerZeigen() {
+  const p = lampen[anderer()], m = lampen[ich()];
+  for (const el of document.querySelectorAll(".partner-name")) el.textContent = lampenName(anderer());
+  $("#p-name").textContent = lampenName(anderer());
+  $("#p-punkt").className = "punkt" + (p.online ? " an" : "");
+  let text;
+  if (p.online) text = p.mein_status ? `online · ${STATUS_TEXT[p.mein_status] || p.mein_status}` : "online";
+  else if (m.partner_zuletzt > 1.6e9) text = `zuletzt online ${wannText(m.partner_zuletzt)}`;
+  else text = p.version ? "offline" : "noch keine Meldung";
+  $("#p-status").textContent = text;
+  if (client?.connected) verbindungAnzeigen(`Verbunden als ${lampenName(ich())}`, "ok");
+}
+
 function lampenZeigen() {
   const box = $("#lampen");
   box.textContent = "";
@@ -152,9 +303,107 @@ function lampenZeigen() {
     div.append(b, s, s2);
     box.append(div);
   }
-  $("#partner-name").textContent = lampenName(anderer());
+  // Auswahl "welche Lampe steuern"
+  const sel = $("#ziel-lampe"), alt = sel.value;
+  sel.textContent = "";
+  for (const n of [ich(), anderer()]) sel.add(new Option(`${lampenName(n)}${n === ich() ? " (deine)" : ""}`, n));
+  sel.value = alt || ich();
+  for (const el of document.querySelectorAll(".ziel-name")) el.textContent = lampenName(ziel());
 }
 
+function terminZeigen() {
+  const t = Math.max(lampen[1].termin || 0, lampen[2].termin || 0);
+  const aktiv = t * 1000 > Date.now() - 3 * 3600e3;
+  $("#termin-aktiv").hidden = !aktiv;
+  $("#termin-absagen").hidden = !aktiv;
+  if (aktiv) $("#termin-aktiv").textContent = `Ausgemacht: ${wannText(t)} Uhr zocken!`;
+}
+
+// ---------- Meine Lampe: Fernbedienung ----------
+function auswahlKnoepfe(box, liste, aktuell, beiWahl, mitBild = false) {
+  box.textContent = "";
+  for (const [wert, text] of liste) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", wert === aktuell);
+    if (mitBild) {
+      b.className = "hg";
+      b.dataset.hg = wert;
+      b.setAttribute("aria-label", text);
+      const i = document.createElement("i");
+      const s = document.createElement("span");
+      s.textContent = text;
+      b.append(i, s);
+    } else {
+      b.textContent = text;
+    }
+    b.addEventListener("click", () => beiWahl(wert, text));
+    box.append(b);
+  }
+}
+
+const hexFarbe = (v) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "#ff8c28");
+function fernbedienungFuellen() {
+  const n = ziel(), l = lampen[n];
+  auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
+    config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
+  auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  auswahlKnoepfe($("#ring-chips"), RING, l.ring_effekt || "aus", (w, t) => config(n, { ring_effekt: w }, `Licht: ${t}`));
+  // Regler nur fuellen, wenn gerade niemand daran zieht
+  for (const [id, std] of [["hell", 255], ["hell_nacht", 12], ["ring_hell", 120], ["nacht_von", 23], ["nacht_bis", 8]]) {
+    const el = $("#" + id);
+    if (document.activeElement !== el) el.value = l[id] ?? std;
+  }
+  if (document.activeElement !== $("#ring_farbe")) $("#ring_farbe").value = hexFarbe(l.ring_farbe);
+  $("#ton").checked = l.ton ?? true;
+  $("#ton_nacht").checked = l.ton_nacht ?? true;
+  prozentTexte();
+  // Namen-Formular
+  const f = $("#namen-form");
+  if (!f.contains(document.activeElement)) { f.name.value = l.name || ""; f.partner.value = l.partner || ""; }
+  const b = $("#benachr-form");
+  b.discord.placeholder = l.discord ? "eingerichtet (leer lassen = behalten)" : "https://discord.com/api/webhooks/...";
+  b.watel.placeholder = l.whatsapp ? "eingerichtet (leer lassen = behalten)" : "+49...";
+}
+function prozentTexte() {
+  $("#hell-wert").textContent = Math.round($("#hell").value / 2.55) + " %";
+  $("#helln-wert").textContent = Math.round($("#hell_nacht").value / 2.55) + " %";
+  $("#rhell-wert").textContent = Math.round($("#ring_hell").value / 2.55) + " %";
+}
+
+// Regler wirken live, aber hoechstens alle 0,3 s eine Nachricht
+const wartend = {};
+function live(id, wert) {
+  clearTimeout(wartend[id]);
+  wartend[id] = setTimeout(() => config(ziel(), { [id]: wert }), 300);
+}
+for (const id of ["hell", "hell_nacht", "ring_hell"]) {
+  $("#" + id).addEventListener("input", (e) => { prozentTexte(); live(id, Number(e.target.value)); });
+}
+$("#ring_farbe").addEventListener("input", (e) => {
+  const extra = (lampen[ziel()].ring_effekt || "aus") === "aus" ? { ring_effekt: "an" } : {};
+  clearTimeout(wartend.farbe);
+  wartend.farbe = setTimeout(() => config(ziel(), { ring_farbe: e.target.value, ...extra }), 300);
+});
+for (const id of ["nacht_von", "nacht_bis"]) {
+  $("#" + id).addEventListener("change", (e) => {
+    const v = Number(e.target.value);
+    if (e.target.value !== "" && v >= 0 && v <= 23) config(ziel(), { [id]: v }, "Nachtzeit gespeichert");
+  });
+}
+for (const id of ["ton", "ton_nacht"]) {
+  $("#" + id).addEventListener("change", (e) => config(ziel(), { [id]: e.target.checked }, "Gespeichert"));
+}
+$("#ziel-lampe").addEventListener("change", fernbedienungFuellen);
+$("#ping-knopf").addEventListener("click", () => {
+  befehl(1, { ping: true }); befehl(2, { ping: true }); manifestLaden(); toast("Frage beide Lampen ab");
+});
+$("#neustart-knopf").addEventListener("click", () => {
+  if (confirm(`${lampenName(ziel())} jetzt neu starten?`) && befehl(ziel(), { neustart: true })) toast("Startet neu ...");
+});
+
+// ---------- Verbrauch und Version ----------
 function verbrauchZeigen() {
   const monat = new Date().toISOString().slice(0, 7);
   let min = 0, bytes = 0;
@@ -212,16 +461,16 @@ async function animsLaden() {
   const box = $("#anims");
   box.textContent = "";
   for (const a of liste) {
-    const knopf = document.createElement("button");
-    knopf.type = "button";
-    knopf.className = "anim";
-    knopf.setAttribute("aria-label", `${a.titel} schicken`);
+    const k = document.createElement("button");
+    k.type = "button";
+    k.className = "anim";
+    k.setAttribute("aria-label", `${a.titel} schicken`);
     const cv = document.createElement("canvas");
     cv.width = 18; cv.height = 18;
     const titel = document.createElement("span");
     titel.textContent = a.titel;
-    knopf.append(cv, titel);
-    box.append(knopf);
+    k.append(cv, titel);
+    box.append(k);
 
     const bilder = (VORSCHAU[a.name] || []).map((f) => figuren[f]).filter(Boolean);
     let bild = 0;
@@ -229,11 +478,11 @@ async function animsLaden() {
       const g = cv.getContext("2d");
       g.fillStyle = "#100e24";
       g.fillRect(0, 0, 18, 18);
-      if (!bilder.length) {  // "GG" ohne Figur: Schrift
-        g.fillStyle = palette.Y || "gold";
+      if (!bilder.length) {  // ohne Figur: Schrift
+        g.fillStyle = a.name === "go" ? "#4ade80" : palette.Y || "gold";
         g.font = "bold 9px monospace";
         g.textAlign = "center";
-        g.fillText("GG", 9, 12);
+        g.fillText(VORSCHAU_TEXT[a.name] || a.name.slice(0, 2).toUpperCase(), 9, 12);
         return;
       }
       const z = bilder[bild % bilder.length];
@@ -251,23 +500,23 @@ async function animsLaden() {
 
     // Antippen = an den anderen, lange druecken = nur auf eigener Lampe
     let lang = false, timer = 0;
-    knopf.addEventListener("pointerdown", () => {
+    k.addEventListener("pointerdown", () => {
       lang = false;
       timer = setTimeout(() => {
         lang = true;
         if (befehl(ich(), { anim: a.name })) toast(`${a.titel} auf deiner Lampe`);
       }, 600);
     });
-    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) knopf.addEventListener(ev, () => clearTimeout(timer));
-    knopf.addEventListener("contextmenu", (e) => e.preventDefault());
-    knopf.addEventListener("click", () => {
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) k.addEventListener(ev, () => clearTimeout(timer));
+    k.addEventListener("contextmenu", (e) => e.preventDefault());
+    k.addEventListener("click", () => {
       if (lang) return;
       if (anPartner({ typ: "anim", name: a.name })) toast(`${a.titel} geschickt!`);
     });
   }
 }
 
-// ---------- Knoepfe ----------
+// ---------- Schicken ----------
 document.querySelectorAll("[data-typ]").forEach((k) =>
   k.addEventListener("click", () => {
     if (anPartner({ typ: k.dataset.typ })) toast("Geschickt!");
@@ -279,12 +528,73 @@ $("#text-form").addEventListener("submit", (e) => {
   if (t && anPartner({ typ: "text", text: t })) { $("#text-eingabe").value = ""; toast("Text geschickt!"); }
 });
 
+// Vorschlag: naechste volle halbe Stunde
+{
+  const d = new Date(Date.now() + 30 * 60e3);
+  d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0);
+  $("#termin-zeit").value = zeitText(d);
+}
+$("#termin-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const zeit = $("#termin-zeit").value;
+  if (zeit && anPartner({ typ: "termin", zeit })) toast(`„Zocken um ${zeit}?“ geschickt`);
+});
+$("#termin-absagen").addEventListener("click", () => {
+  if (!confirm("Termin auf beiden Lampen löschen?")) return;
+  befehl(1, { termin_loeschen: true });
+  befehl(2, { termin_loeschen: true });
+  lampen[1].termin = lampen[2].termin = 0;
+  terminZeigen();
+  toast("Termin gelöscht");
+});
+
+// ---------- Einstellungen ----------
+$("#namen-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const n = ziel(), f = e.target, neu = {};
+  for (const k of ["name", "partner"]) {
+    const v = f[k].value.trim();
+    if (v && v !== (lampen[n][k] ?? "")) neu[k] = v;
+  }
+  if (!Object.keys(neu).length) { toast("Nichts geändert"); return; }
+  config(n, neu, `Gespeichert auf ${lampenName(n)}`);
+});
+$("#benachr-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const n = ziel(), f = e.target, neu = {};
+  for (const k of ["discord", "watel", "wakey"]) {
+    const v = f[k].value.trim();
+    if (v) neu[k] = v;
+  }
+  if (!Object.keys(neu).length) { toast("Nichts eingetragen"); return; }
+  if (befehl(n, { config: neu })) { f.reset(); toast(`Gespeichert auf ${lampenName(n)}`); }
+});
+$("#test-nachricht").addEventListener("click", () => {
+  if (befehl(ziel(), { test_nachricht: true })) toast("Test-Nachricht angestoßen");
+});
+$("#benachr-aus").addEventListener("click", () => {
+  if (befehl(ziel(), { config: { discord: "", watel: "", wakey: "" } })) toast("Discord/WhatsApp aus");
+});
+
+$("#app-signal").checked = signalAn();
+$("#app-signal").addEventListener("change", (e) => {
+  localStorage.setItem("signal", e.target.checked ? "an" : "aus");
+  if (e.target.checked) piepen();
+});
+const pushKnopf = $("#push-knopf");
+function pushKnopfZeigen() {
+  if (!("Notification" in window)) { pushKnopf.hidden = true; return; }
+  pushKnopf.disabled = Notification.permission !== "default";
+  pushKnopf.textContent = { granted: "Systemmeldungen sind erlaubt", denied: "Systemmeldungen blockiert" }[Notification.permission] || "Systemmeldungen erlauben";
+}
+pushKnopf.addEventListener("click", async () => { await Notification.requestPermission(); pushKnopfZeigen(); });
+pushKnopfZeigen();
+
 $("#update-knopf").addEventListener("click", () => {
   if (befehl(1, { update_pruefen: true }) && befehl(2, { update_pruefen: true })) {
     toast("Lampen prüfen jetzt auf Updates");
   }
 });
-$("#ping-knopf").addEventListener("click", () => { befehl(1, { ping: true }); befehl(2, { ping: true }); manifestLaden(); });
 
 $("#log-knopf").addEventListener("click", () => {
   const n = Number($("#log-lampe").value);
@@ -302,7 +612,13 @@ $("#log-knopf").addEventListener("click", () => {
 });
 addEventListener("pagehide", () => { if (logLampe) befehl(logLampe, { log: false }); });
 
-// ---------- Dialoge ----------
+$("#abmelden").addEventListener("click", () => {
+  if (!confirm("Abmelden? Das Passwort wird von diesem Gerät gelöscht.")) return;
+  localStorage.removeItem("zugang");
+  location.reload();
+});
+
+// ---------- Anmelde-Dialog ----------
 const zugangDialog = $("#zugang");
 zugangDialog.addEventListener("cancel", (e) => { if (!zugang?.pass) e.preventDefault(); });
 zugangDialog.addEventListener("close", () => {
@@ -324,74 +640,11 @@ if (zugang) {
 }
 zugangDialog.querySelector("[name=host]").placeholder = STD_HOST;
 
-const einst = $("#einstellungen");
-const einstForm = $("#einst-form");
-function einstFuellen() {
-  const n = Number(einstForm.lampe.value);
-  einstForm.name.value = lampen[n].name || "";
-  einstForm.partner.value = lampen[n].partner || "";
-  for (const f of ["discord", "watel", "wakey"]) einstForm[f].value = "";
-  einstForm.nacht_von.value = lampen[n].nacht_von ?? 23;
-  einstForm.nacht_bis.value = lampen[n].nacht_bis ?? 8;
-  einstForm.hell.value = lampen[n].hell ?? 255;
-  einstForm.hell_nacht.value = lampen[n].hell_nacht ?? 12;
-  helligkeitTexte();
-  einstForm.discord.placeholder = lampen[n].discord ? "eingerichtet (leer lassen = behalten)" : "https://discord.com/api/webhooks/...";
-  einstForm.watel.placeholder = lampen[n].whatsapp ? "eingerichtet (leer lassen = behalten)" : "+49...";
-}
-$("#einstellungen-knopf").addEventListener("click", () => {
-  einstForm.lampe.value = ich();
-  einstFuellen();
-  einst.returnValue = "";
-  einst.showModal();
-});
-einstForm.lampe.addEventListener("change", einstFuellen);
-function helligkeitTexte() {
-  $("#hell-wert").textContent = Math.round(einstForm.hell.value / 2.55) + " %";
-  $("#helln-wert").textContent = Math.round(einstForm.hell_nacht.value / 2.55) + " %";
-}
-einstForm.hell.addEventListener("input", helligkeitTexte);
-einstForm.hell_nacht.addEventListener("input", helligkeitTexte);
-einst.addEventListener("close", () => {
-  if (einst.returnValue !== "speichern") return;
-  einst.returnValue = "";
-  const n = Number(einstForm.lampe.value);
-  const config = {};
-  for (const f of ["name", "partner", "discord", "watel", "wakey"]) {
-    const v = einstForm[f].value.trim();
-    if (v && v !== (lampen[n][f] ?? "")) config[f] = v;
-  }
-  for (const f of ["nacht_von", "nacht_bis", "hell", "hell_nacht"]) {
-    const v = Number(einstForm[f].value);
-    if (einstForm[f].value !== "" && v !== lampen[n][f]) config[f] = v;
-  }
-  if (!Object.keys(config).length) { toast("Nichts geändert"); return; }
-  if (befehl(n, { config })) toast(`Gespeichert auf ${lampenName(n)}`);
-});
-$("#test-nachricht").addEventListener("click", () => {
-  if (befehl(Number(einstForm.lampe.value), { test_nachricht: true })) toast("Test-Nachricht angestoßen");
-});
-$("#benachr-aus").addEventListener("click", () => {
-  const n = Number(einstForm.lampe.value);
-  if (befehl(n, { config: { discord: "", watel: "", wakey: "" } })) toast("Benachrichtigungen aus");
-});
-$("#abmelden").addEventListener("click", () => {
-  localStorage.removeItem("zugang");
-  location.reload();
-});
-
-// Klick neben den Dialog schliesst ihn auch dort, wo closedby fehlt (Safari)
-if (!("closedBy" in HTMLDialogElement.prototype)) {
-  einst.addEventListener("click", (e) => {
-    if (e.target !== einst) return;
-    const r = einst.getBoundingClientRect();
-    const drin = r.top <= e.clientY && e.clientY <= r.bottom && r.left <= e.clientX && e.clientX <= r.right;
-    if (!drin) einst.close();
-  });
-}
-
 // ---------- Start ----------
-lampenZeigen();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+allesZeigen();
+verlaufZeigen();
 animsLaden();
 manifestLaden();
 verbinden();
+setInterval(partnerZeigen, 60e3);  // "zuletzt online heute ..." aktuell halten
