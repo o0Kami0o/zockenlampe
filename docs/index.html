@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zocken-Lampe</title>
+<meta name="theme-color" content="#14122b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #14122b;
+    --panel: #1f1c3d;
+    --panel-2: #2a2652;
+    --line: #3b3670;
+    --text: #ecebff;
+    --muted: #9b97c9;
+    --green: #4ade80;
+    --blue: #5b8cff;
+    --red: #f2545b;
+    --gold: #ffd23f;
+    --pixel: 4px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  main { max-width: 34rem; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  h1 {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 1.25rem; letter-spacing: .02em; margin: 0;
+    text-shadow: 3px 3px 0 #000;
+  }
+  h1 span { color: var(--gold); }
+  h2 { font-size: .95rem; margin: 0 0 .75rem; color: var(--muted); font-weight: 600; }
+  section {
+    background: var(--panel);
+    border: 2px solid var(--line);
+    box-shadow: var(--pixel) var(--pixel) 0 #0b0a1a;
+    padding: 1rem;
+  }
+  button, .knopf {
+    font: inherit; font-weight: 600;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 2px solid var(--line);
+    box-shadow: 3px 3px 0 #0b0a1a;
+    padding: .7rem 1rem;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:active { translate: 2px 2px; box-shadow: 1px 1px 0 #0b0a1a; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .gross { width: 100%; font-size: 1.15rem; padding: 1rem; background: #1d6b3a; border-color: var(--green); }
+  .reihe { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: .6rem; }
+  .blau { background: #1f3a80; border-color: var(--blue); }
+  .rot { background: #7a2027; border-color: var(--red); }
+  .klein { padding: .45rem .7rem; font-size: .9rem; }
+  .icon-knopf { padding: .5rem .7rem; }
+
+  .lampen { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+  .lampe { background: var(--panel-2); border: 2px solid var(--line); padding: .7rem; }
+  .lampe b { display: block; font-size: 1.05rem; overflow-wrap: anywhere; }
+  .lampe small { color: var(--muted); display: block; margin-top: .25rem; }
+  .punkt { display: inline-block; width: .7rem; height: .7rem; margin-right: .35rem; background: var(--muted); }
+  .punkt.an { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  .text-senden { display: flex; gap: .5rem; margin-top: .6rem; }
+  input, select {
+    font: inherit; color: var(--text);
+    background: #100e24; border: 2px solid var(--line);
+    padding: .6rem .7rem; width: 100%; min-width: 0;
+  }
+  label { display: grid; gap: .3rem; font-size: .9rem; color: var(--muted); }
+
+  .anims { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
+  .anim {
+    display: grid; justify-items: center; gap: .35rem;
+    padding: .6rem .3rem; background: var(--panel-2);
+  }
+  .anim canvas { width: 72px; height: 72px; image-rendering: pixelated; }
+  .anim span { font-size: .8rem; }
+  .hinweis { color: var(--muted); font-size: .85rem; margin: .6rem 0 0; }
+
+  .feed { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; max-height: 14rem; overflow: auto; }
+  .feed li { background: var(--panel-2); padding: .45rem .6rem; font-size: .9rem; }
+  .feed time { color: var(--muted); font-size: .8rem; margin-right: .4rem; }
+
+  .balken { margin-top: .6rem; }
+  .balken div { display: flex; justify-content: space-between; font-size: .85rem; }
+  meter { width: 100%; height: 14px; }
+
+  pre {
+    background: #0b0a1a; padding: .6rem; font-size: .78rem; max-height: 14rem; overflow: auto;
+    white-space: pre-wrap; margin: .6rem 0 0;
+  }
+  details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+  details[open] summary { margin-bottom: .75rem; }
+
+  .status-zeile { font-size: .85rem; color: var(--muted); }
+  .status-zeile.ok { color: var(--green); }
+  .status-zeile.fehler { color: var(--red); }
+
+  dialog {
+    background: var(--panel); color: var(--text);
+    border: 2px solid var(--line); box-shadow: 6px 6px 0 #000;
+    width: min(30rem, 92vw); padding: 1.2rem;
+  }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { background: rgb(0 0 0 / .6); overflow: hidden; overscroll-behavior: contain; }
+  dialog h1 { font-size: 1.1rem; margin-bottom: 1rem; }
+  dialog form { display: grid; gap: .8rem; }
+  .dialog-knoepfe { display: flex; gap: .6rem; justify-content: flex-end; flex-wrap: wrap; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 1.2rem; translate: -50% 0;
+    background: var(--gold); color: #000; font-weight: 700; padding: .6rem 1rem;
+    box-shadow: 4px 4px 0 #000; opacity: 0; transition: opacity .2s; pointer-events: none;
+  }
+  #toast.zeigen { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ZOCKEN<span>-</span>LAMPE</h1>
+    <button type="button" class="icon-knopf" id="einstellungen-knopf" aria-label="Einstellungen">&#9881;</button>
+  </header>
+  <p class="status-zeile" id="verbindung" role="status">Nicht verbunden</p>
+
+  <section aria-labelledby="h-lampen">
+    <h2 id="h-lampen">Lampen</h2>
+    <div class="lampen" id="lampen"></div>
+  </section>
+
+  <section aria-labelledby="h-senden">
+    <h2 id="h-senden">An <span id="partner-name">den anderen</span> schicken</h2>
+    <button type="button" class="gross" data-typ="anfrage">&#127918; Bock zu zocken?</button>
+    <div class="reihe">
+      <button type="button" class="blau" data-typ="dabei">Bin dabei</button>
+      <button type="button" class="rot" data-typ="nein">Heute nicht</button>
+    </div>
+    <form class="text-senden" id="text-form">
+      <input id="text-eingabe" maxlength="60" placeholder="Eigener Text ..." aria-label="Eigener Text" autocomplete="off">
+      <button type="submit">Senden</button>
+    </form>
+  </section>
+
+  <section aria-labelledby="h-anims">
+    <h2 id="h-anims">Animationen</h2>
+    <div class="anims" id="anims"></div>
+    <p class="hinweis">Antippen = an den anderen schicken. Lange drücken = nur auf deiner Lampe zeigen.</p>
+  </section>
+
+  <section aria-labelledby="h-feed">
+    <h2 id="h-feed">Verlauf</h2>
+    <ul class="feed" id="feed"><li>Noch nichts passiert.</li></ul>
+  </section>
+
+  <section aria-labelledby="h-verbrauch">
+    <h2 id="h-verbrauch">Verbrauch diesen Monat (Gratis-Kontingent)</h2>
+    <div class="balken">
+      <div><span>Verbindungs-Minuten</span><span id="min-text">–</span></div>
+      <meter id="min-meter" min="0" max="1000000" low="600000" high="850000" optimum="0" value="0"></meter>
+    </div>
+    <div class="balken">
+      <div><span>Datenmenge (geschätzt)</span><span id="mb-text">–</span></div>
+      <meter id="mb-meter" min="0" max="1024" low="600" high="850" optimum="0" value="0"></meter>
+    </div>
+    <p class="hinweis">Gratis sind 1.000.000 Minuten und 1 GB im Monat. Zwei Lampen rund um die Uhr brauchen etwa 9 % der Minuten.
+      Die Datenmenge ist geschätzt (Statusmeldungen, Nachrichten, Verbindung halten). Updates zählen nicht mit,
+      die kommen von GitHub, und davon gibt es keine Begrenzung.</p>
+  </section>
+
+  <section aria-labelledby="h-update">
+    <h2 id="h-update">Programm-Version</h2>
+    <p id="update-text" class="hinweis" style="margin-top:0">Prüfe ...</p>
+    <div class="reihe">
+      <button type="button" class="klein" id="update-knopf">Beide Lampen updaten</button>
+      <button type="button" class="klein" id="ping-knopf">Status neu holen</button>
+    </div>
+  </section>
+
+  <section>
+    <details id="log-details">
+      <summary>Fern-Log (für Fehlersuche)</summary>
+      <div class="reihe">
+        <select id="log-lampe" aria-label="Lampe für das Fern-Log"><option value="1">Lampe 1</option><option value="2">Lampe 2</option></select>
+        <button type="button" class="klein" id="log-knopf">Log einschalten</button>
+      </div>
+      <pre id="log" aria-live="polite"></pre>
+    </details>
+  </section>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="zugang" closedby="none" aria-labelledby="zugang-titel">
+  <h1 id="zugang-titel">Mit deiner Lampe verbinden</h1>
+  <form id="zugang-form" method="dialog">
+    <label>Welche Lampe gehört dir?
+      <select name="nr"><option value="1">Lampe 1</option><option value="2">Lampe 2</option></select>
+    </label>
+    <label>Server-Passwort (dasselbe wie in der Lampe)
+      <input name="pass" type="password" autocomplete="current-password" required autofocus>
+    </label>
+    <details>
+      <summary>Server ändern (nur bei Umzug)</summary>
+      <label>Server-Adresse
+        <input name="host" autocomplete="off" spellcheck="false">
+      </label>
+    </details>
+    <p class="hinweis" style="margin:0">Das Passwort bleibt nur auf diesem Gerät gespeichert.</p>
+    <div class="dialog-knoepfe"><button type="submit" value="ok" class="blau">Verbinden</button></div>
+  </form>
+</dialog>
+
+<dialog id="einstellungen" closedby="any" aria-labelledby="einst-titel">
+  <h1 id="einst-titel">Einstellungen</h1>
+  <form id="einst-form" method="dialog">
+    <label>Einstellungen ändern für
+      <select name="lampe"><option value="1">Lampe 1</option><option value="2">Lampe 2</option></select>
+    </label>
+    <label>Name auf dieser Lampe (Absender)
+      <input name="name" maxlength="20" autocomplete="off">
+    </label>
+    <label>Name des anderen
+      <input name="partner" maxlength="20" autocomplete="off">
+    </label>
+    <details>
+      <summary>Handy-Benachrichtigung</summary>
+      <div style="display:grid;gap:.8rem">
+        <label>Discord-Webhook-Link
+          <input name="discord" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" spellcheck="false">
+        </label>
+        <label>WhatsApp-Nummer (CallMeBot)
+          <input name="watel" type="tel" placeholder="+49..." autocomplete="off">
+        </label>
+        <label>CallMeBot-Schlüssel
+          <input name="wakey" autocomplete="off" spellcheck="false">
+        </label>
+        <p class="hinweis" style="margin:0">Leere Felder bleiben wie sie sind. Anleitung steht im README auf GitHub.</p>
+        <div class="dialog-knoepfe">
+          <button type="button" class="klein" id="test-nachricht">Test-Nachricht</button>
+          <button type="button" class="klein rot" id="benachr-aus">Benachrichtigungen aus</button>
+        </div>
+      </div>
+    </details>
+    <div class="dialog-knoepfe">
+      <button type="button" class="klein" id="abmelden">Abmelden</button>
+      <button type="submit" value="abbrechen" formnovalidate>Schließen</button>
+      <button type="submit" value="speichern" class="blau">Auf Lampe speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="mqtt.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "Zocken-Lampe",
+  "short_name": "Zocken-Lampe",
+  "description": "Bock zu zocken? Nachrichten und Animationen an die Zocken-Lampe schicken.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14122b",
+  "theme_color": "#14122b",
+  "lang": "de",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
