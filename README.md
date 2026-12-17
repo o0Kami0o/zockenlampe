@@ -11,6 +11,8 @@ Nachrichten laufen ueber einen MQTT-Server (zurzeit EMQX Serverless).
 | `zockenlampe/` | Lampen-Programm (Arduino, Board `esp32:esp32:esp32`, eigene `partitions.csv`) |
 | `firmware/` | Update-Liste `manifest.json` und die Update-Dateien (`.bin`) |
 | `docs/` | Web-App fuer das Handy: https://o0kami0o.github.io/zockenlampe/ |
+| `DISCORD-BOT.md` | Pruefung und Klick-Anleitung: Lampe als Discord-Bot (PS5-Status von Kim) |
+| `PASSWORT-WECHSEL.md` | Server-Passwort wechseln |
 | `werkzeug/` | `lampe.mjs`: Lampen vom Laptop aus steuern (Status, Befehle, Fern-Log) |
 
 Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf der Lampe gespeichert.
@@ -25,6 +27,13 @@ Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf d
 4. Committen und pushen. Die Lampen holen sich das Update innerhalb von 6 Stunden,
    sofort mit `node werkzeug/lampe.mjs cmd 1 '{"update_pruefen":true}'`.
 
+## Ruhebild
+
+In Ruhe zeigt die Lampe einen bewegten Hintergrund, Uhr, Datum, den Status des anderen
+(oder "zuletzt online") und einen ausgemachten Termin. Nachts (`nacht_von` bis `nacht_bis`) wird das Display
+dunkler, der LED-Ring geht aus und Toene bleiben stumm (`ton_nacht`).
+Alles laesst sich in der Web-App unter **Meine Lampe** einstellen.
+
 ## Befehle an `zockenlampe/lampeX/cmd`
 
 | Befehl | Wirkung |
@@ -33,14 +42,16 @@ Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf d
 | `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
 | `{"update_pruefen":true}` | Update-Liste sofort pruefen |
 | `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
-| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255) |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `zufall`), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
 | `{"neustart":true}` | Neustart |
 | `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
 | `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |
+| `{"termin_loeschen":true}` | ausgemachten Zock-Termin loeschen |
 
 Neue Server-Daten (`host`, `port`, `tls`, `user`, `pass`) werden 3 Minuten probiert;
 klappt die Verbindung nicht, gelten wieder die alten. Eine neue Programmversion,
 die 5 Minuten lang das Internet nicht erreicht, wird automatisch durch die alte ersetzt.
+Die Lampen installieren nur **neuere** Versionen. Zum Zurueckstufen in `manifest.json` `"erzwingen": true` setzen.
 
 ## Nachrichten an `zockenlampe/lampeX/in`
 
@@ -50,8 +61,10 @@ die 5 Minuten lang das Internet nicht erreicht, wird automatisch durch die alte 
 | `{"typ":"dabei","von":"Name"}` / `{"typ":"nein",...}` | Antwort blau / rot |
 | `{"typ":"text","von":"Name","text":"..."}` | freier Text |
 | `{"typ":"anim","von":"Name","name":"katze"}` | Pixel-Animation, ca. 6 s |
+| `{"typ":"termin","von":"Name","zeit":"20:00"}` | "Zocken um 20:00?" Kurz druecken = zusagen (beide Lampen merken sich den Termin und erinnern), lang = absagen |
+| `{"typ":"dabei","von":"Name","termin":"20:00"}` | Zusage zu einem Termin |
 
-Animationen (eigene Pixel-Figuren in `zockenlampe/anim.h`): `katze`, `controller`, `gg`, `herz`, `pizza`, `zzz`.
+Animationen (eigene Pixel-Figuren in `zockenlampe/anim.h`): `katze`, `controller`, `gg`, `herz`, `pizza`, `zzz`, `rakete`, `pokal`, `geist`, `go`.
 An der Lampe: Knopf **lang** druecken = zufaellige Animation an den anderen.
 
 ## Handy-Benachrichtigung (optional)
