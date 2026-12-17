@@ -10,6 +10,7 @@ Nachrichten laufen ueber einen MQTT-Server (zurzeit EMQX Serverless).
 |---|---|
 | `zockenlampe/` | Lampen-Programm (Arduino, Board `esp32:esp32:esp32`, eigene `partitions.csv`) |
 | `firmware/` | Update-Liste `manifest.json` und die Update-Dateien (`.bin`) |
+| `docs/` | Web-App fuer das Handy: https://o0kami0o.github.io/zockenlampe/ |
 | `werkzeug/` | `lampe.mjs`: Lampen vom Laptop aus steuern (Status, Befehle, Fern-Log) |
 
 Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf der Lampe gespeichert.
