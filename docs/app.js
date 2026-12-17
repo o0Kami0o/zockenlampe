@@ -40,6 +40,10 @@ const HINTERGRUENDE = [
   ["aquarium", "Aquarium"],
   ["regen", "Gewitter"],
   ["feuer", "Lagerfeuer"],
+  ["jagdnacht", "Gotische Nacht"],
+  ["ruinenfeuer", "Ruinenfeuer"],
+  ["drachenburg", "Drachenburg"],
+  ["neonbucht", "Neonbucht"],
   ["zufall", "Jeden Tag anders"],
 ];
 const UHREN = [

@@ -83,15 +83,58 @@ void pixelSchieben(const uint8_t* b, int w, int h) {
   }
   tft.endWrite();
 }
-void animZeigen() { pixelSchieben(bildspeicher, ANIM_W, ANIM_H); }
+// Nur geaenderte Zeilen ans Display: jedes komplett neu geschickte Bild laesst das Display-Licht
+// kurz einbrechen (bei ~11 Bildern/s sichtbar als Zittern). Pro Zeile merken wir uns eine Pruefsumme.
+uint32_t zeilenSumme[240];
+bool zeilenGueltig = false;
+bool nurAenderungen = false;  // Testschalter "diff"
+uint32_t zeileSumme(int y) {
+  const uint8_t* b = bildspeicher + y * 240;
+  uint32_t h = 2166136261u;
+  for (int x = 0; x < 240; x++) h = (h ^ b[x]) * 16777619u;
+  return h;
+}
+void leinwandZeigenGeaendert() {
+  static uint32_t letztePalette = 0;
+  uint32_t p = 2166136261u;
+  for (int i = 0; i < 256; i++) p = (p ^ PAL[i]) * 16777619u;
+  if (p != letztePalette) { letztePalette = p; zeilenGueltig = false; }
+  static uint16_t zeile[240];
+  int y = 0;
+  tft.startWrite();
+  while (y < 240) {
+    uint32_t h = zeileSumme(y);
+    if (zeilenGueltig && h == zeilenSumme[y]) { y++; continue; }  // unveraendert: ueberspringen
+    int y0 = y;  // Lauf geaenderter Zeilen sammeln und am Stueck schicken
+    zeilenSumme[y++] = h;
+    while (y < 240) {
+      uint32_t g = zeileSumme(y);
+      if (zeilenGueltig && g == zeilenSumme[y]) break;
+      zeilenSumme[y++] = g;
+    }
+    tft.setAddrWindow(0, y0, 240, y - y0);
+    for (int z = y0; z < y; z++) {
+      const uint8_t* c = bildspeicher + z * 240;
+      for (int x = 0; x < 240; x++) zeile[x] = PAL[c[x]];
+      tft.writePixels(zeile, 240, true, false);
+    }
+  }
+  tft.endWrite();
+  zeilenGueltig = true;
+}
+void animZeigen() { zeilenGueltig = false; pixelSchieben(bildspeicher, ANIM_W, ANIM_H); }
 
 bool leinwandHolen() { return leinwand != nullptr; }
 
-void leinwandZeigen() { pixelSchieben(bildspeicher, 240, 240); }
+void leinwandZeigen() {
+  if (nurAenderungen) leinwandZeigenGeaendert();
+  else { zeilenGueltig = false; pixelSchieben(bildspeicher, 240, 240); }
+}
 
 // ---------- Szenen ----------
-const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer"};
-const int SZENEN_ANZAHL = 6;
+const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer",
+                        "jagdnacht", "ruinenfeuer", "drachenburg", "neonbucht"};
+const int SZENEN_ANZAHL = 10;
 
 int szeneJetzt() {
   for (int i = 0; i < SZENEN_ANZAHL; i++) if (cfg.hg == SZENEN[i]) return i;
@@ -314,6 +357,227 @@ void szeneFeuer(GFXcanvas8& c, uint32_t t) {
   }
 }
 
+// Gotische Stadt unter rotem Mond: Tuerme, Kathedrale, Kraehen, Bodennebel, Wanderer mit Laterne
+void szeneJagdnacht(GFXcanvas8& c, uint32_t t) {
+  verlaufSetzen(14, 0, 8, 95, 22, 34);
+  himmel(c, 0, 240);
+  sterneStreuen(c, 18, 70, t);
+  uint8_t mond = extra(0, 205, 45, 35), krater = extra(1, 235, 100, 70);
+  uint8_t hinten = extra(2, 48, 12, 22), vorne = extra(3, 10, 3, 8);
+  uint8_t licht = extra(4, 255, 150, 60), nebel = extra(5, 70, 34, 44);
+  // roter Mond mit Kratern und vorbeiziehendem Wolkenband
+  c.fillCircle(170, 62, 34, mond);
+  c.fillCircle(158, 52, 6, krater);
+  c.fillCircle(182, 72, 8, krater);
+  c.fillCircle(176, 46, 4, krater);
+  int wolke = (t / 70) % 340 - 60;
+  for (int i = 0; i < 3; i++) c.fillRoundRect(wolke + i * 22, 64 + i * 5, 70, 4, 2, hinten);
+  // hintere Stadt: Daecher mit spitzen Tuermen
+  for (int x = 0; x < 240; x += 16) {
+    uint32_t h = hashZahl(x * 31 + 5);
+    int dach = 150 + h % 25;
+    c.fillRect(x, dach, 16, 240 - dach, hinten);
+    if (h % 3 == 0) c.fillTriangle(x + 3, dach, x + 13, dach, x + 8, dach - 22 - h % 18, hinten);
+  }
+  // Kathedrale links mit Turm und Rosettenfenster
+  c.fillRect(22, 120, 56, 120, vorne);
+  c.fillTriangle(22, 120, 78, 120, 50, 96, vorne);
+  c.fillRect(42, 70, 16, 50, vorne);
+  c.fillTriangle(40, 70, 60, 70, 50, 34, vorne);
+  c.fillTriangle(18, 140, 30, 140, 24, 112, vorne);
+  c.fillTriangle(70, 140, 82, 140, 76, 112, vorne);
+  uint8_t rose = (hashZahl(t / 400) % 5) ? licht : FB(204, 102, 51);
+  c.fillCircle(50, 136, 7, rose);
+  c.drawFastHLine(43, 136, 15, vorne);
+  c.drawFastVLine(50, 129, 15, vorne);
+  // vordere Haeuserreihe mit flackernden Fenstern
+  for (int x = 80; x < 240; x += 22) {
+    uint32_t h = hashZahl(x * 17 + 11);
+    int dach = 175 + h % 20;
+    c.fillRect(x, dach, 22, 240 - dach, vorne);
+    c.fillTriangle(x, dach, x + 22, dach, x + 11, dach - 14, vorne);
+    for (int f = 0; f < 3; f++) {
+      uint32_t g = hashZahl(x * 7 + f * 13 + t / 900);
+      if (g % 4 == 0) c.fillRect(x + 4 + f * 6, dach + 8 + (g >> 4) % 20, 2, 4, licht);
+    }
+  }
+  // Kraehen ziehen vorbei
+  for (int i = 0; i < 4; i++) {
+    int x = 250 - (int)((t / (28 + i * 6) + i * 70) % 300);
+    int y = 90 + i * 9 + (int)(sinf(t / 500.0f + i) * 4);
+    int fl = ((t / 160 + i) % 2) ? -2 : 2;
+    c.drawLine(x - 4, y + fl, x, y, vorne);
+    c.drawLine(x, y, x + 4, y + fl, vorne);
+  }
+  // Wanderer mit Kapuzenmantel und Laterne (eigene Figur)
+  int wx = 196, wy = 228;
+  c.fillTriangle(wx - 7, wy, wx + 7, wy, wx, wy - 22, vorne);
+  c.fillCircle(wx, wy - 24, 4, vorne);
+  int sw = (int)(sinf(t / 600.0f) * 2);
+  c.drawLine(wx + 5, wy - 14, wx + 10, wy - 8 + sw, vorne);
+  c.fillCircle(wx + 10, wy - 6 + sw, 2, licht);
+  // Bodennebel (gepunktet, wandert langsam)
+  int off = (t / 90) % 4;
+  for (int y = 214; y < 240; y += 2)
+    for (int x = (y / 2 + off) % 4; x < 240; x += 4) c.drawPixel(x, y, nebel);
+}
+
+// Lagerfeuer zwischen Saeulenruinen, daneben ein Schwert im Boden, aufsteigende Glut
+void szeneRuinenfeuer(GFXcanvas8& c, uint32_t t) {
+  verlaufSetzen(5, 5, 12, 42, 30, 34);
+  himmel(c, 0, 240);
+  sterneStreuen(c, 30, 110, t);
+  uint8_t stein = extra(0, 48, 44, 52), boden = extra(1, 20, 16, 18), schein = extra(2, 90, 45, 20);
+  uint8_t gelb = extra(3, 255, 230, 120), orange = extra(4, 255, 140, 30), rot = extra(5, 200, 50, 20);
+  uint8_t klinge = extra(6, 175, 175, 185);
+  // Ruinen: Bogen und abgebrochene Saeulen
+  c.fillRect(20, 120, 18, 110, stein);
+  c.fillRect(100, 120, 18, 110, stein);
+  c.fillRect(14, 114, 30, 8, stein);
+  c.fillRect(94, 114, 30, 8, stein);
+  for (int a = 0; a <= 180; a += 3) {
+    float r = a * PI / 180;
+    int x = 69 + cosf(r) * 40, y = 118 - sinf(r) * 40;
+    c.fillRect(x - 4, y - 4, 9, 9, stein);
+  }
+  c.fillRect(168, 150, 16, 80, stein);
+  c.fillRect(204, 176, 16, 54, stein);
+  c.fillTriangle(168, 150, 184, 150, 184, 140, stein);
+  c.fillRect(0, 222, 240, 18, boden);
+  // Lichtschein und Steinkreis
+  for (int i = 0; i < 5; i++) c.drawFastHLine(70 + i * 6, 222 + i, 100 - i * 12, schein);
+  for (int i = 0; i < 7; i++) c.fillCircle(96 + i * 8, 224 + (i % 2), 3, stein);
+  // Schwert schraeg im Boden rechts vom Feuer, die Klinge spiegelt das Feuer
+  uint8_t glanz = (hashZahl(t / 150) % 3) ? klinge : FB(255, 204, 153);
+  for (int d = -1; d <= 1; d++) c.drawLine(152 + d, 222, 146 + d, 172, glanz);
+  c.drawLine(138, 176, 156, 174, stein);
+  c.drawLine(138, 177, 156, 175, stein);
+  c.drawLine(145, 171, 143, 162, boden);
+  c.drawLine(146, 171, 144, 162, boden);
+  c.fillCircle(143, 160, 2, stein);
+  // Flammen
+  for (int i = 0; i < 34; i++) {
+    uint32_t h = hashZahl(i * 211 + 9);
+    uint32_t dauer = 600 + h % 450;
+    float q = ((t + h) % dauer) / (float)dauer;
+    int seite = (int)((h >> 8) % 25) - 12;
+    int x = 120 + seite * (1 - q) + (int)(sinf(t / 110.0f + i) * 3 * q);
+    int y = 220 - (int)(q * (48 - abs(seite)));
+    int g = (int)((1 - q) * 6) + 2;
+    c.fillRect(x - g / 2, y - g / 2, g, g, q < 0.3f ? gelb : q < 0.65f ? orange : rot);
+  }
+  // Glut steigt bis weit nach oben
+  for (int i = 0; i < 10; i++) {
+    uint32_t h = hashZahl(i * 97 + 1);
+    float q = ((t + h) % 4000) / 4000.0f;
+    int x = 120 + (int)(sinf(t / 700.0f + i * 2) * 20 * q) + (int)(h % 21) - 10;
+    int y = 200 - (int)(q * 190);
+    c.drawPixel(x, y, q < 0.5f ? orange : rot);
+  }
+}
+
+// Burg auf einer Klippe in der Daemmerung; ab und zu fliegt ein Drache vorbei
+void szeneDrachenburg(GFXcanvas8& c, uint32_t t) {
+  verlaufSetzen(28, 26, 62, 200, 120, 90);
+  himmel(c, 0, 240);
+  sterneStreuen(c, 20, 60, t);
+  uint8_t berg1 = extra(0, 70, 50, 85), berg2 = extra(1, 40, 28, 55), fels = extra(2, 18, 12, 24);
+  uint8_t fenster = extra(3, 255, 200, 90), nebel = extra(4, 120, 90, 110), mond = extra(5, 235, 225, 200);
+  c.fillCircle(196, 40, 10, mond);
+  // Bergketten
+  for (int x = 0; x < 240; x++) {
+    int h1 = 140 + (int)(sinf(x / 23.0f) * 14 + sinf(x / 9.0f) * 5);
+    int h2 = 165 + (int)(sinf(x / 31.0f + 2) * 12 + sinf(x / 13.0f) * 4);
+    c.drawFastVLine(x, h1, 240 - h1, berg1);
+    c.drawFastVLine(x, h2, 240 - h2, berg2);
+  }
+  // Klippe mit Burg
+  c.fillTriangle(0, 240, 0, 150, 120, 240, fels);
+  c.fillRect(0, 150, 70, 90, fels);
+  c.fillRect(8, 118, 52, 34, fels);
+  for (int x = 8; x < 60; x += 8) c.fillRect(x, 113, 4, 6, fels);
+  c.fillRect(14, 84, 12, 34, fels);
+  c.fillTriangle(12, 84, 28, 84, 20, 66, fels);
+  c.fillRect(40, 92, 14, 26, fels);
+  c.fillTriangle(38, 92, 56, 92, 47, 76, fels);
+  c.drawFastVLine(20, 56, 10, fels);
+  int wehen = (t / 250) % 2;
+  c.fillTriangle(21, 56, 21, 61, 29 + wehen * 2, 58 + wehen, FB(153, 0, 0));
+  for (int i = 0; i < 5; i++) {
+    uint32_t h = hashZahl(i * 41 + t / 1500);
+    if (h % 3) c.fillRect(17 + (i % 2) * 28 + (i / 2) * 2, 94 + i * 7, 2, 3, fenster);
+  }
+  // Drache alle 18 s von rechts nach links
+  uint32_t p = t % 18000;
+  if (p < 7000) {
+    float q = p / 7000.0f;
+    int x = 260 - (int)(q * 300), y = 70 + (int)(sinf(q * 6) * 12);
+    int fl = (int)(sinf(t / 120.0f) * 9);
+    c.fillTriangle(x - 10, y, x + 12, y - 2, x + 12, y + 2, fels);
+    c.fillTriangle(x + 12, y - 2, x + 22, y + 2, x + 12, y + 2, fels);
+    c.fillCircle(x - 11, y - 1, 2, fels);
+    c.fillTriangle(x - 2, y, x + 6, y, x + 4, y - 12 - fl, fels);
+    c.fillTriangle(x - 2, y, x + 6, y, x - 6, y - 10 - fl, fels);
+  }
+  // Nebelbaender ziehen durchs Tal
+  for (int b = 0; b < 3; b++) {
+    int y = 182 + b * 14, off = (t / (60 + b * 30)) % 8;
+    for (int x = (off + b * 3) % 8; x < 240; x += 8) c.drawFastHLine(x, y + (x / 8) % 2, 4, nebel);
+  }
+}
+
+// Neon-Sonnenuntergang ueber dem Meer mit Palmen und Skyline
+void szeneNeonbucht(GFXcanvas8& c, uint32_t t) {
+  const int H = 150;
+  verlaufSetzen(38, 8, 70, 255, 95, 120);
+  himmel(c, 0, H);
+  sterneStreuen(c, 14, 50, t);
+  uint8_t sf[3] = {extra(0, 255, 225, 90), extra(1, 255, 140, 90), extra(2, 255, 70, 140)};
+  uint8_t stadt = extra(3, 70, 20, 90), meer = extra(4, 20, 10, 50), palme = extra(5, 12, 4, 20);
+  uint8_t neon = extra(6, 0, 230, 230);
+  // Sonne mit Streifen
+  for (int y = H - 48; y < H; y++) {
+    int dy = H - y, halb = (int)sqrtf(max(0, 48 * 48 - dy * dy));
+    if (dy < 24 && (y % 6) < (24 - dy) / 6 + 1) continue;
+    c.drawFastHLine(120 - halb, y, halb * 2, sf[min(2, (48 - dy) * 3 / 48)]);
+  }
+  // Skyline am Horizont mit Neonkanten
+  for (int x = 0; x < 240; x += 12) {
+    uint32_t h = hashZahl(x * 13 + 7);
+    int hoch = 8 + h % 26;
+    if (x > 70 && x < 160) hoch /= 2;
+    c.fillRect(x, H - hoch, 11, hoch, stadt);
+    if (h % 4 == 0) c.drawFastHLine(x, H - hoch, 11, neon);
+  }
+  // Meer mit flimmernder Spiegelung
+  c.fillRect(0, H, 240, 240 - H, meer);
+  for (int y = H + 2; y < 236; y += 4) {
+    int k = (y - H) / 4;
+    int breite = 70 - k * 2 + (int)(sinf(t / 300.0f + k) * 6);
+    if (breite < 6) break;
+    int x0 = 120 - breite / 2 + (int)(sinf(t / 450.0f + k * 1.3f) * 4);
+    c.drawFastHLine(x0, y, breite, sf[k % 3]);
+  }
+  // zwei Palmen, die leicht schwanken
+  for (int s = 0; s < 2; s++) {
+    int bx = s ? 214 : 22, dir = s ? -1 : 1;
+    float sway = sinf(t / 900.0f + s) * 3;
+    int tx = bx, ty = 240;
+    for (int i = 0; i < 26; i++) {
+      tx = bx + dir * (int)(i * i / 40.0f) + (int)(sway * i / 26);
+      ty = 240 - i * 4;
+      c.fillRect(tx - 2, ty - 4, 5, 4, palme);
+    }
+    for (int w = 0; w < 6; w++) {
+      float a = (w * 60 + (s ? 20 : 0)) * PI / 180 + sway / 20;
+      int ex = tx + cosf(a) * 26, ey = ty + 6 + sinf(a) * 10;
+      c.drawLine(tx, ty - 2, ex, ey, palme);
+      c.drawLine(tx, ty - 1, ex, ey + 1, palme);
+      c.drawLine(ex, ey, ex + cosf(a) * 6, ey + 6, palme);
+    }
+  }
+}
+
 void szeneMalen(GFXcanvas8& c, uint32_t t) {
   switch (szeneJetzt()) {
     case 1: szeneStadt(c, t); break;
@@ -321,6 +585,10 @@ void szeneMalen(GFXcanvas8& c, uint32_t t) {
     case 3: szeneAquarium(c, t); break;
     case 4: szeneRegen(c, t); break;
     case 5: szeneFeuer(c, t); break;
+    case 6: szeneJagdnacht(c, t); break;
+    case 7: szeneRuinenfeuer(c, t); break;
+    case 8: szeneDrachenburg(c, t); break;
+    case 9: szeneNeonbucht(c, t); break;
     default: szeneSterne(c, t);
   }
 }
@@ -467,6 +735,7 @@ void ruheEinfach() {
 }
 
 void bildRuhe() {
+  zeilenGueltig = false;  // vorher stand evtl. etwas anderes auf dem Display
   if (!leinwandHolen()) { ruheEinfach(); return; }
   ruheMalen(millis());
   leinwandZeigen();
@@ -503,12 +772,51 @@ void ringRuhe(uint32_t t) {
   ring.show();
 }
 
+// ---------- Fuelldaten gegen Flackern (Test) ----------
+// Jede Uebertragung zum Display laesst dessen Licht leicht einbrechen. Damit die Last gleichmaessig
+// bleibt, schickt eine Aufgabe auf dem anderen Prozessorkern Nullbytes, waehrend das naechste Bild
+// gemalt wird. Das Display ist dabei abgemeldet (CS hoch) und ignoriert sie.
+bool fuellAn = true;                // Testschalter "fuell"
+volatile bool fuellFenster = false; // Hauptschleife malt gerade: Fuellen erlaubt
+volatile bool fuellAktiv = false;   // Aufgabe sendet gerade
+TaskHandle_t fuellHandle = nullptr;
+void fuellAufgabe(void*) {
+  static uint8_t leer[256];
+  memset(leer, 0, sizeof(leer));
+  for (;;) {
+    fuellAktiv = true;
+    __sync_synchronize();
+    if (fuellFenster) {
+      SPI.beginTransaction(SPISettings(LCD_SPI_HZ, MSBFIRST, SPI_MODE0));
+      SPI.writeBytes(leer, sizeof(leer));
+      SPI.endTransaction();
+      fuellAktiv = false;
+    } else {
+      fuellAktiv = false;
+      vTaskDelay(1);
+    }
+  }
+}
+void fuellStart() {
+  if (!fuellAn) return;
+  if (!fuellHandle) xTaskCreatePinnedToCore(fuellAufgabe, "fuell", 2048, nullptr, 1, &fuellHandle, 0);
+  fuellFenster = true;
+}
+void fuellStopp() {
+  fuellFenster = false;
+  __sync_synchronize();
+  while (fuellAktiv) {}  // letzten Block abwarten, dann gehoert der Bus wieder dem Display
+}
+
 // Laeuft in der Hauptschleife, solange Ruhe ist
 void ruheAnimieren() {
   static uint32_t letztesBild = 0;
   uint32_t t = millis();
   ringRuhe(t);
-  uint32_t abstand = nachtJetzt() ? 400 : 90;  // nachts langsamer, spart Strom
+  extern bool testBildStop;
+  if (testBildStop) return;
+  extern uint32_t testAbstand;
+  uint32_t abstand = nachtJetzt() ? 400 : testAbstand;  // nachts langsamer, spart Strom
   if (t - letztesBild < abstand) return;
   letztesBild = t;
   if (!leinwandHolen()) {
@@ -516,6 +824,8 @@ void ruheAnimieren() {
     if (t - einfach > 30000) { einfach = t; ruheEinfach(); }
     return;
   }
+  fuellStart();   // waehrend des Malens Fuelldaten schicken, damit die Last gleichmaessig bleibt
   ruheMalen(t);
+  fuellStopp();
   leinwandZeigen();
 }

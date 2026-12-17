@@ -43,7 +43,19 @@ Das musst du selbst machen, weil es dein Discord-Konto ist.
    - Bei *Bot Permissions* reicht **View Channels**.
    - Den Link ganz unten kopieren, im Browser öffnen und deinen (neuen) Server auswählen → **Autorisieren**.
 5. Falls noch nicht geschehen: Kim auf diesen Server einladen und bitten, sein PlayStation-Konto mit Discord zu verknüpfen (siehe oben).
-6. Das Token gibst **du** später der Lampe, nicht mir im Chat. Dafür baue ich in `werkzeug/lampe.mjs` einen Befehl wie bei `zugang`, der das Token verdeckt abfragt und direkt an die Lampe schickt.
+6. Kims Discord-ID holen: In Discord **Einstellungen → Erweitert → Entwicklermodus** einschalten, dann Rechtsklick auf Kims Namen → **Benutzer-ID kopieren** (eine 17–20-stellige Zahl).
+7. Token und ID an die Lampe geben (das Token wird verdeckt abgefragt, nicht im Chat teilen):
+
+   ```
+   node werkzeug/lampe.mjs discord 1 KIMS-DISCORD-ID
+   ```
+
+   Das Werkzeug zeigt den Zustand an, bis die Lampe verbunden ist. Mögliche Meldungen:
+   - **verbunden** – läuft; spielt Kim etwas, steht „spielt …“ auf deiner Lampe und in der Web-App.
+   - **Token falsch** – Token neu kopieren (Bot → Reset Token).
+   - **Presence Intent fehlt** – im Developer Portal beide Intents einschalten (Schritt 3).
+   - **Bot ist auf keinem Server** – Einladungslink aus Schritt 4 nochmal öffnen.
+8. Ausschalten: `node werkzeug/lampe.mjs discord 1 aus`.
 
 ## Quellen
 

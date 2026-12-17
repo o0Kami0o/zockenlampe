@@ -34,6 +34,15 @@ In Ruhe zeigt die Lampe einen bewegten Hintergrund, Uhr, Datum, den Status des a
 dunkler, der LED-Ring geht aus und Toene bleiben stumm (`ton_nacht`).
 Alles laesst sich in der Web-App unter **Meine Lampe** einstellen.
 
+Knopf in Ruhe: kurz = "Bock zu zocken?", zweimal = Schnellantwort (`schnell`), lang = Animation.
+Der Status enthaelt eine Wochenstatistik (`woche`: Anfragen, bekommen, Zusagen, Animationen; seit Montag)
+und, wenn der Discord-Bot laeuft, `dc` (Zustand) und `partner_spiel` (was der andere gerade spielt).
+
+**Flackern:** Jede Uebertragung zum Display laesst dessen Licht kurz einbrechen. Seit 1.5.1 schickt die Lampe
+deshalb die Bilder ohne Pause und fuellt die Mal-Pausen mit Fuelldaten (Display dabei abgemeldet),
+sodass die Last gleichmaessig bleibt. Ganz weg bekommt man den Rest mit einem Kondensator
+(220-470 uF plus 100 nF) direkt an VCC/GND des Displays.
+
 ## Befehle an `zockenlampe/lampeX/cmd`
 
 | Befehl | Wirkung |
@@ -42,11 +51,12 @@ Alles laesst sich in der Web-App unter **Meine Lampe** einstellen.
 | `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
 | `{"update_pruefen":true}` | Update-Liste sofort pruefen |
 | `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
-| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `zufall`), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `jagdnacht`, `ruinenfeuer`, `drachenburg`, `neonbucht`, `zufall`), `uhr` (`gross`, `klein`, `analog`), `schnell` (Text fuer Doppelklick, max. 40 Zeichen), `dc_token`, `dc_user` (Discord-Bot, siehe [DISCORD-BOT.md](DISCORD-BOT.md); leer = aus), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
 | `{"neustart":true}` | Neustart |
 | `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
 | `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |
 | `{"termin_loeschen":true}` | ausgemachten Zock-Termin loeschen |
+| `{"test":"..."}` | Fehlersuche am Display, wirkt bis zum Neustart: `fuell` (`"an"`: true/false), `fps` (`"ms"`: Pause zwischen Bildern, 0 = keine), `diff` (`"an"`: nur geaenderte Zeilen), `spi` (`"mhz"`), `bl_hoch`/`bl_pwm` (Licht fest an / gedimmt), `tx` (`"dbm"`: WLAN-Sendeleistung), `bild_stop`/`bild_an`, `wlan_aus` (`"sek"`, danach Neustart) |
 
 Neue Server-Daten (`host`, `port`, `tls`, `user`, `pass`) werden 3 Minuten probiert;
 klappt die Verbindung nicht, gelten wieder die alten. Eine neue Programmversion,

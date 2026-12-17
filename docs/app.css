@@ -133,6 +133,10 @@ output { color: var(--text); font-weight: 600; }
 .hg[data-hg="aquarium"] i { background: linear-gradient(transparent 78%, #d6aa6e 78%), radial-gradient(ellipse at 30% 45%, #ff9900 0 7%, transparent 8%), radial-gradient(ellipse at 70% 30%, #66ccff 0 6%, transparent 7%), linear-gradient(#005a96, #001946); }
 .hg[data-hg="regen"] i { background: repeating-linear-gradient(100deg, transparent 0 9px, #9999cc55 9px 10px), linear-gradient(transparent 80%, #232d41 80%), linear-gradient(#191e2d, #374155); }
 .hg[data-hg="feuer"] i { background: radial-gradient(ellipse at 50% 85%, #ffeb82 0 8%, #ff9120 14%, #dc3714 22%, transparent 32%), linear-gradient(transparent 85%, #23160e 85%), linear-gradient(#040412, #2d120c); }
+.hg[data-hg="jagdnacht"] i { background: radial-gradient(circle at 72% 32%, #cd2d23 0 15%, transparent 16%), linear-gradient(transparent 62%, #0a0308 62%), linear-gradient(90deg, transparent 0 18%, #0a0308 18% 22%, transparent 22%) 0 0/100% 70% no-repeat, linear-gradient(#0e0008, #5f1622); }
+.hg[data-hg="ruinenfeuer"] i { background: radial-gradient(ellipse at 50% 88%, #ffe678 0 6%, #ff8c1e 11%, #c83214 17%, transparent 26%), linear-gradient(90deg, transparent 0 10%, #302c34 10% 18%, transparent 18% 70%, #302c34 70% 77%, transparent 77%), linear-gradient(#05050c, #2a1e22); }
+.hg[data-hg="drachenburg"] i { background: linear-gradient(transparent 72%, #281c37 72%), radial-gradient(ellipse at 50% 100%, #463255 0 40%, transparent 41%) 0 0/100% 90% no-repeat, linear-gradient(90deg, #120c18 0 26%, transparent 26%) 0 100%/100% 60% no-repeat, linear-gradient(#1c1a3e, #c8785a); }
+.hg[data-hg="neonbucht"] i { background: radial-gradient(circle at 50% 62%, #ffe15a 0 18%, #ff5a8c 19% 24%, transparent 25%) 0 0/100% 62% no-repeat, linear-gradient(transparent 62%, #140a32 62%), linear-gradient(#26084a, #ff5f78); }
 .hg[data-hg="zufall"] i { background: conic-gradient(from 45deg, #28165a 0 16%, #96326e 0 33%, #ff5a82 0 50%, #005a96 0 66%, #374155 0 83%, #dc3714 0); }
 
 .woche { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; text-align: center; }

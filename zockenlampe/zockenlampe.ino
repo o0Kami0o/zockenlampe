@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.5.0"
+#define FW_VERSION "1.5.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -49,7 +49,7 @@ enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE };
 const int PIN_DIN = 32, PIN_CLK = 33, PIN_DC = 25, PIN_BL = 26, PIN_CS = 13;  // LCD, RST am EN-Pin
 const int PIN_BUZ = 27, PIN_BTN = 14, PIN_RING = 12;
 const int RING_LEDS = 12;
-const uint32_t LCD_SPI_HZ = 27000000;  // getestet bis 40 MHz
+const uint32_t LCD_SPI_HZ = 24000000;  // 24 MHz flackerte im Test etwas weniger als 40 (getestet bis 40 MHz)
 
 // ---------- Zeiten ----------
 const uint32_t ANFRAGE_MS = 30UL * 60 * 1000;   // so lange bleibt eine Anfrage / das Warten stehen
@@ -865,7 +865,38 @@ void configEmpfangen(JsonObject c) {
   statusSenden();
 }
 
+// Fernbefehle zur Fehlersuche am Display (Flackern): {"test":"..."}, siehe README.
+// Ergebnis 12/2026: Bilder ohne Pause + Fuelldaten in den Mal-Pausen flackern am wenigsten.
+bool testBildStop = false;
+uint32_t testAbstand = 0;   // Bilder ohne Pause (vom Nutzer als beste Variante gewaehlt)
+void flackerTest(JsonDocument& d) {
+  String t = d["test"] | "";
+  if (t == "bl_hoch") { ledcDetach(PIN_BL); pinMode(PIN_BL, OUTPUT); digitalWrite(PIN_BL, HIGH); }
+  else if (t == "bl_pwm") { ledcAttach(PIN_BL, 20000, 8); ledcWrite(PIN_BL, 255); }
+  else if (t == "tx") {
+    int db = d["dbm"] | 20;
+    WiFi.setTxPower(db <= 2 ? WIFI_POWER_2dBm : db <= 8 ? WIFI_POWER_8_5dBm : db <= 15 ? WIFI_POWER_15dBm : WIFI_POWER_19_5dBm);
+  }
+  else if (t == "diff") { extern bool nurAenderungen; nurAenderungen = d["an"] | true; }
+  else if (t == "fps") testAbstand = d["ms"] | 90;
+  else if (t == "spi") tft.setSPISpeed((uint32_t)(d["mhz"] | 24) * 1000000UL);
+  else if (t == "fuell") { extern bool fuellAn; fuellAn = d["an"] | true; }
+  else if (t == "bild_stop") testBildStop = true;
+  else if (t == "bild_an") testBildStop = false;
+  else if (t == "wlan_aus") {
+    logf("Test: WLAN %d s aus, danach Neustart\n", (int)(d["sek"] | 20));
+    delay(300);
+    uint32_t ende = millis() + 1000UL * (int)(d["sek"] | 20);
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    while ((int32_t)(millis() - ende) < 0) { if (!testBildStop) ruheAnimieren(); delay(5); }
+    ESP.restart();
+  }
+  logf("Test: %s (TX %d)\n", t.c_str(), (int)WiFi.getTxPower());
+}
+
 void befehlEmpfangen(JsonDocument& d) {
+  if (d["test"].is<const char*>()) { flackerTest(d); return; }
   if (d["update"].is<const char*>()) update(d["update"], d["sha256"] | "");
   else if (d["update_pruefen"] | false) manifestPruefen(true);
   else if (d["config"].is<JsonObject>()) configEmpfangen(d["config"].as<JsonObject>());
