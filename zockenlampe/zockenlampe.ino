@@ -1,7 +1,7 @@
 // Zocken-Lampe: Knopf druecken -> beim Freund leuchtet "Bock zu zocken?".
 //
 // Bedienung:
-//   Ruhe:            kurz druecken = "Bock zu zocken?" schicken
+//   Ruhe:            kurz druecken = "Bock zu zocken?" schicken, lang (1 s) = zufaellige Animation schicken
 //   Anfrage kommt:   kurz = "Bin dabei", lang (1 s) = "Heute nicht"
 //   Anzeige/Warten:  kurz druecken = zurueck zur Ruhe
 //   Beim Einschalten 5 s gedrueckt halten = WLAN und Einstellungen neu einrichten
@@ -11,11 +11,11 @@
 //   - Programm-Updates per MQTT-Befehl ODER ueber die Update-Liste im Netz (alle 6 h)
 //
 // MQTT-Themen (T = Thema, Standard "zockenlampe"; X = Lampen-Nr.):
-//   T/lampeX/in      Nachrichten an Lampe X  {"typ":"anfrage|dabei|nein|text","von":"Name","text":"..."}
+//   T/lampeX/in      Nachrichten an Lampe X  {"typ":"anfrage|dabei|nein|text|anim","von":"Name","text":"...","name":"katze"}
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.1.4"
+#define FW_VERSION "1.2.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -33,6 +33,7 @@
 #include <esp_ota_ops.h>
 #include <time.h>
 #include "standard.h"
+#include "anim.h"
 
 // Vor allen Funktionen, damit die automatisch erzeugten Deklarationen den Typ kennen
 enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE };
@@ -59,6 +60,8 @@ struct Config {
   uint16_t port;
   bool tls;
   String thema, manifest;
+  String discord;           // Discord-Webhook-Link (leer = aus)
+  String waTel, waKey;      // WhatsApp ueber CallMeBot: Telefonnummer und Schluessel (leer = aus)
 };
 Config cfg;
 Preferences prefs;
@@ -76,6 +79,9 @@ void cfgLaden(const char* ns, Config& c) {
   c.pass = prefs.getString("pass", "");
   c.thema = prefs.getString("thema", STD_THEMA);
   c.manifest = prefs.getString("manifest", STD_MANIFEST);
+  c.discord = prefs.getString("discord", "");
+  c.waTel = prefs.getString("watel", "");
+  c.waKey = prefs.getString("wakey", "");
   prefs.end();
 }
 
@@ -92,6 +98,9 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putString("pass", c.pass);
   prefs.putString("thema", c.thema);
   prefs.putString("manifest", c.manifest);
+  prefs.putString("discord", c.discord);
+  prefs.putString("watel", c.waTel);
+  prefs.putString("wakey", c.waKey);
   prefs.end();
 }
 
@@ -211,8 +220,9 @@ void bildRuhe() {
   tft.fillCircle(70, 134, 7, f);
   tft.setCursor(86, 127); tft.setTextSize(2); tft.setTextColor(f);
   tft.print(partnerOnline ? "online" : "offline");
-  textMitte("Knopf druecken =", 182, 2, 0xC618);
-  textMitte("Bock zu zocken?", 204, 2, 0xC618);
+  textMitte("Knopf druecken =", 172, 2, 0xC618);
+  textMitte("Bock zu zocken?", 194, 2, 0xC618);
+  textMitte("lang = Animation schicken", 216, 1, 0x8410);
   tft.setTextSize(1); tft.setTextColor(0x4208);
   tft.setCursor(4, 230); tft.print(mqtt.connected() ? "" : "keine Verbindung");
   tft.setCursor(200, 230); tft.print("v" FW_VERSION);
@@ -323,16 +333,21 @@ void statusSenden() {
   d["gesendet"] = statTx;
   d["empfangen"] = statRx;
   d["rssi"] = WiFi.RSSI();
-  char buf[384];
+  d["discord"] = cfg.discord.length() > 0;
+  d["whatsapp"] = cfg.waTel.length() > 0 && cfg.waKey.length() > 0;
+  d["heap"] = ESP.getFreeHeap();
+  d["heap_block"] = ESP.getMaxAllocHeap();
+  char buf[448];
   size_t n = serializeJson(d, buf);
   mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
 }
 
-void sende(const char* typ, const char* text = nullptr) {
+void sende(const char* typ, const char* text = nullptr, const char* anim = nullptr) {
   JsonDocument d;
   d["typ"] = typ;
   d["von"] = cfg.name;
   if (text) d["text"] = text;
+  if (anim) d["name"] = anim;
   char buf[256];
   size_t n = serializeJson(d, buf);
   bool ok = mqtt.publish(tPartnerIn.c_str(), (const uint8_t*)buf, n, false);
@@ -342,6 +357,178 @@ void sende(const char* typ, const char* text = nullptr) {
 
 bool update(const char* url, const char* sha);
 bool manifestPruefen(bool installieren);
+bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach, const String& url);
+
+// ---------- Benachrichtigungen (Discord, WhatsApp) ----------
+String urlKodieren(const String& s) {
+  String o;
+  char h[4];
+  for (unsigned int i = 0; i < s.length(); i++) {
+    uint8_t c = s[i];
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c;
+    else { snprintf(h, sizeof(h), "%%%02X", c); o += h; }
+  }
+  return o;
+}
+
+// Schickt einen Text an Discord (Webhook) und/oder WhatsApp (CallMeBot), falls eingerichtet.
+void benachrichtigen(const String& text) {
+  if (cfg.discord.length()) {
+    WiFiClientSecure s; WiFiClient e; HTTPClient http;
+    if (httpOeffnen(http, s, e, cfg.discord)) {
+      http.addHeader("Content-Type", "application/json");
+      JsonDocument d;
+      d["content"] = text;
+      String body;
+      serializeJson(d, body);
+      logf("Discord: HTTP %d\n", http.POST(body));
+      http.end();
+    }
+  }
+  if (cfg.waTel.length() && cfg.waKey.length()) {
+    String url = "https://api.callmebot.com/whatsapp.php?phone=" + urlKodieren(cfg.waTel) +
+                 "&text=" + urlKodieren(text) + "&apikey=" + urlKodieren(cfg.waKey);
+    WiFiClientSecure s; WiFiClient e; HTTPClient http;
+    if (httpOeffnen(http, s, e, url)) {
+      logf("WhatsApp: HTTP %d\n", http.GET());
+      http.end();
+    }
+  }
+}
+
+// ---------- Animationen abspielen (Figuren in anim.h) ----------
+const int ANIM_W = 240, ANIM_H = 180;  // Bildflaeche; darunter steht der Text
+
+void figurMalen(GFXcanvas16& cv, const Figur& f, int x0, int y0, int s, uint16_t bg) {
+  for (int y = 0; y < f.h; y++) {
+    const char* z = f.zeilen[y];
+    for (int x = 0; z[x]; x++) {
+      if (z[x] != '.') cv.fillRect(x0 + x * s, y0 + y * s, s, s, farbeVon(z[x], bg));
+    }
+  }
+}
+int figurBreite(const Figur& f) { return strlen(f.zeilen[0]); }
+
+// Feste Pseudo-Zufallszahl, damit Sterne von Bild zu Bild an derselben Stelle bleiben
+uint32_t hashZahl(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
+
+struct Funke { float x, y, vx, vy; uint16_t f; int16_t leben; };
+Funke funken[90];
+
+void bildZeichnen(GFXcanvas16& cv, const char* name, uint32_t t) {
+  if (!strcmp(name, "katze")) {
+    uint16_t bg = (t / 400) % 2 ? RGB(90, 20, 120) : RGB(20, 40, 120);  // Disco
+    cv.fillScreen(bg);
+    for (int i = 0; i < 18; i++) {  // Glitzer
+      uint32_t h = hashZahl(i * 7 + t / 200);
+      cv.fillRect(h % 236, (h >> 8) % 176, 4, 4, RGB(255, 255, 160));
+    }
+    Figur f = (t / 300) % 2 ? FIGUR(KATZE_B) : FIGUR(KATZE_A);
+    int hops = abs((int)(sinf(t / 150.0f) * 18));
+    figurMalen(cv, f, 48, 28 - hops, 9, bg);
+  } else if (!strcmp(name, "controller")) {
+    uint16_t bg = RGB(15, 25, 60);
+    cv.fillScreen(bg);
+    Figur f = (t / 250) % 2 ? FIGUR(PAD_B) : FIGUR(PAD_A);
+    int wackel = (t / 90) % 2 ? 6 : -6;
+    figurMalen(cv, f, 24 + wackel, 24, 12, bg);
+  } else if (!strcmp(name, "gg")) {
+    static uint32_t naechster = 0;
+    if (t < 50) { for (auto& p : funken) p.leben = 0; naechster = 0; }
+    cv.fillScreen(RGB(5, 5, 20));
+    if (t >= naechster) {  // neue Rakete platzt
+      naechster = t + 650;
+      uint32_t h = hashZahl(t);
+      float cx = 40 + h % 160, cy = 30 + (h >> 8) % 90;
+      uint16_t f = PALETTE[2 + (h >> 16) % (sizeof(PALETTE) / sizeof(PALETTE[0]) - 2)].f;
+      int neu = 0;
+      for (auto& p : funken) {
+        if (p.leben > 0 || neu >= 22) continue;
+        float w = neu * 6.2832f / 22, v = 2.5f + (hashZahl(neu + t) % 100) / 60.0f;
+        p = {cx, cy, cosf(w) * v, sinf(w) * v, f, 38};
+        neu++;
+      }
+    }
+    for (auto& p : funken) {
+      if (p.leben <= 0) continue;
+      p.x += p.vx; p.y += p.vy; p.vy += 0.08f; p.leben--;
+      int g = p.leben > 12 ? 5 : 3;
+      cv.fillRect((int)p.x, (int)p.y, g, g, p.f);
+    }
+    cv.setTextSize(9);
+    cv.setTextColor(RGB(255, 220, 40));
+    cv.setCursor(66, 58);
+    cv.print("GG");
+  } else if (!strcmp(name, "herz")) {
+    float puls = sinf(t / 140.0f);
+    cv.fillScreen(RGB(40 + 30 * (puls + 1), 0, 20));
+    int s = 16 + (int)(puls * 3);
+    Figur f = FIGUR(HERZ);
+    int w = figurBreite(f) * s, h = f.h * s;
+    figurMalen(cv, f, (ANIM_W - w) / 2, (ANIM_H - h) / 2, s, 0);
+  } else if (!strcmp(name, "pizza")) {
+    uint16_t bg = RGB(255, 120, 30);
+    cv.fillScreen(bg);
+    for (int i = 0; i < 10; i++) {  // fallende Mini-Pizzen
+      uint32_t h = hashZahl(i * 13);
+      int x = h % 230, y = (int)((h >> 8) % 180 + t / 6) % 190 - 10;
+      cv.fillRect(x, y, 8, 8, RGB(250, 210, 90));
+      cv.fillRect(x + 2, y + 2, 3, 3, RGB(230, 40, 60));
+    }
+    int bob = (int)(sinf(t / 200.0f) * 10);
+    figurMalen(cv, FIGUR(PIZZA), 48, 24 + bob, 12, bg);
+  } else if (!strcmp(name, "zzz")) {
+    uint16_t bg = RGB(10, 15, 50);
+    cv.fillScreen(bg);
+    for (int i = 0; i < 30; i++) {  // funkelnde Sterne
+      uint32_t h = hashZahl(i * 31);
+      bool an = ((t / 300) + i) % 4 != 0;
+      if (an) cv.fillRect(h % 236, (h >> 8) % 176, 3, 3, RGB(255, 255, 220));
+    }
+    figurMalen(cv, FIGUR(MOND), 18, 40, 10, bg);
+    for (int i = 0; i < 3; i++) {  // aufsteigende Zs
+      int phase = (t + i * 700) % 2100;
+      cv.setTextSize(2 + i);
+      cv.setTextColor(RGB(200, 220, 255));
+      cv.setCursor(140 + phase / 40 + i * 10, 140 - phase / 16 - i * 20);
+      cv.print("Z");
+    }
+  }
+}
+
+const int TON_ANIM[] = {1047, 90, 1319, 90, 1568, 90, 2093, 160};
+
+// Spielt eine Animation ca. 6 Sekunden; danach bleibt das letzte Bild als Anzeige stehen.
+void spielAnimation(const char* name, const String& von) {
+  const AnimInfo* info = nullptr;
+  for (auto& a : ANIMS) if (!strcmp(a.name, name)) info = &a;
+  if (!info) { logf("Unbekannte Animation: %s\n", name); return; }
+  setzeModus(ANZEIGE);
+  GFXcanvas16* cv = new (std::nothrow) GFXcanvas16(ANIM_W, ANIM_H);
+  if (!cv || !cv->getBuffer()) {  // zu wenig Speicher: nur Text zeigen
+    delete cv;
+    logf("Animation: kein Speicher\n");
+    bildNachricht(0x780F, toLcd(info->titel), von, "kurz druecken = OK");
+    return;
+  }
+  tft.fillRect(0, ANIM_H, 240, 240 - ANIM_H, ST77XX_BLACK);
+  textMitte(toLcd(info->titel), ANIM_H + 10, 2, ST77XX_YELLOW);
+  if (von.length()) textMitte("von " + von, ANIM_H + 36, 2);
+  melodie(TON_ANIM, 8);
+  uint32_t start = millis();
+  while (millis() - start < 6000) {
+    uint32_t t = millis() - start;
+    bildZeichnen(*cv, name, t);
+    tft.drawRGBBitmap(0, 0, cv->getBuffer(), ANIM_W, ANIM_H);
+    for (int i = 0; i < RING_LEDS; i++)  // Regenbogen im Ring
+      ring.setPixelColor(i, ring.gamma32(ring.ColorHSV((t * 40 + i * 65536 / RING_LEDS) & 0xFFFF)));
+    ring.show();
+    delay(15);
+  }
+  delete cv;
+  ringSetzen(ring.Color(160, 0, 255), true);
+  logf("Animation %s gespielt\n", name);
+}
 
 void nachrichtEmpfangen(JsonDocument& d) {
   const char* typ = d["typ"] | "";
@@ -367,7 +554,14 @@ void nachrichtEmpfangen(JsonDocument& d) {
     ringSetzen(ring.Color(160, 0, 255), true);
     bildNachricht(0x780F, toLcd(d["text"] | ""), von, "kurz druecken = OK");
     melodie(TON_TEXT, 6);
+  } else if (!strcmp(typ, "anim")) {
+    spielAnimation(d["name"] | "", von);
   }
+  // Handy-Benachrichtigung (Discord / WhatsApp), falls eingerichtet
+  String vonRoh = d["von"] | cfg.partner.c_str();
+  if (!strcmp(typ, "anfrage")) benachrichtigen(vonRoh + " hat Bock zu zocken!");
+  else if (!strcmp(typ, "dabei")) benachrichtigen(vonRoh + " ist dabei!");
+  else if (!strcmp(typ, "nein")) benachrichtigen(vonRoh + ": heute nicht.");
 }
 
 // Einstellungen aus der Ferne. Server-Daten werden erst probiert:
@@ -378,6 +572,9 @@ void configEmpfangen(JsonObject c) {
   if (c["name"].is<const char*>()) neu.name = c["name"].as<const char*>();
   if (c["partner"].is<const char*>()) neu.partner = c["partner"].as<const char*>();
   if (c["manifest"].is<const char*>()) neu.manifest = c["manifest"].as<const char*>();
+  if (c["discord"].is<const char*>()) neu.discord = c["discord"].as<const char*>();
+  if (c["watel"].is<const char*>()) neu.waTel = c["watel"].as<const char*>();
+  if (c["wakey"].is<const char*>()) neu.waKey = c["wakey"].as<const char*>();
   if (c["nr"].is<int>()) { neu.nr = c["nr"]; neustart = true; }
   if (c["pnr"].is<int>()) { neu.pnr = c["pnr"]; neustart = true; }
   if (c["thema"].is<const char*>()) { neu.thema = c["thema"].as<const char*>(); neustart = true; }
@@ -409,6 +606,8 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["config"].is<JsonObject>()) configEmpfangen(d["config"].as<JsonObject>());
   else if (d["neustart"] | false) ESP.restart();
   else if (d["ping"] | false) statusSenden();
+  else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
+  else if (d["test_nachricht"] | false) benachrichtigen("Test von der Zocken-Lampe " + cfg.name);
   else if (d["log"].is<bool>()) { fernLog = d["log"]; logf("Fern-Log %s, v%s\n", fernLog ? "an" : "aus", FW_VERSION); }
 }
 
@@ -718,7 +917,13 @@ void loop() {
   uint32_t dauer = millis() - modusSeit;
   switch (modus) {
     case RUHE:
-      if (k) {
+      if (k == 2) {  // lang: zufaellige Animation an den anderen
+        const char* a = ANIMS[esp_random() % ANIM_ANZAHL].name;
+        sende("anim", nullptr, a);
+        melodie(TON_GESENDET, 2);
+        spielAnimation(a, "");  // selbst kurz sehen, was rausging
+        zuRuhe();
+      } else if (k == 1) {
         sende("anfrage");
         melodie(TON_GESENDET, 2);
         setzeModus(WARTEN);

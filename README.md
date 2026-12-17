@@ -32,9 +32,38 @@ Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf d
 | `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
 | `{"update_pruefen":true}` | Update-Liste sofort pruefen |
 | `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
-| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass` |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey` |
 | `{"neustart":true}` | Neustart |
+| `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
+| `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |
 
 Neue Server-Daten (`host`, `port`, `tls`, `user`, `pass`) werden 3 Minuten probiert;
 klappt die Verbindung nicht, gelten wieder die alten. Eine neue Programmversion,
 die 5 Minuten lang das Internet nicht erreicht, wird automatisch durch die alte ersetzt.
+
+## Nachrichten an `zockenlampe/lampeX/in`
+
+| Nachricht | Wirkung |
+|---|---|
+| `{"typ":"anfrage","von":"Name"}` | "Bock zu zocken?" |
+| `{"typ":"dabei","von":"Name"}` / `{"typ":"nein",...}` | Antwort blau / rot |
+| `{"typ":"text","von":"Name","text":"..."}` | freier Text |
+| `{"typ":"anim","von":"Name","name":"katze"}` | Pixel-Animation, ca. 6 s |
+
+Animationen (eigene Pixel-Figuren in `zockenlampe/anim.h`): `katze`, `controller`, `gg`, `herz`, `pizza`, `zzz`.
+An der Lampe: Knopf **lang** druecken = zufaellige Animation an den anderen.
+
+## Handy-Benachrichtigung (optional)
+
+Kommt eine Anfrage oder Antwort an, kann die Lampe zusaetzlich eine Nachricht aufs Handy schicken.
+Die Zugangsdaten landen nur auf der Lampe, nicht in diesem Repository.
+
+**Discord:** Server-Einstellungen > Integrationen > Webhooks > Neuer Webhook > Link kopieren, dann
+`node werkzeug/lampe.mjs cmd 1 '{"config":{"discord":"https://discord.com/api/webhooks/..."}}'`
+
+**WhatsApp (CallMeBot, kostenlos):** einmalig vom eigenen Handy "I allow callmebot to send me messages"
+an die Nummer auf https://www.callmebot.com/blog/free-api-whatsapp-messages/ schicken; man bekommt einen
+Schluessel zurueck. Dann
+`node werkzeug/lampe.mjs cmd 1 '{"config":{"watel":"+49...","wakey":"123456"}}'`
+
+Ausschalten: denselben Wert auf `""` setzen. Testen: `{"test_nachricht":true}`.
