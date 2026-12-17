@@ -66,7 +66,7 @@ function verbinden() {
   const host = zugang.host || STD_HOST;
   verbindungAnzeigen("Verbinde ...");
   client = mqtt.connect(`wss://${host}:${WS_PORT}/mqtt`, {
-    username: `lampe${ich()}`,
+    username: zugang.user || `lampe${ich()}`,
     password: zugang.pass,
     clientId: `app-${ich()}-${Math.random().toString(16).slice(2, 8)}`,
     reconnectPeriod: 5000,
@@ -145,7 +145,7 @@ function lampenZeigen() {
     b.append(punkt, lampenName(n));
     const s = document.createElement("small");
     s.textContent = l.version
-      ? `${l.online ? "online" : "offline"} · v${l.version}` + (l.online ? ` · WLAN ${l.rssi} dBm` : "")
+      ? `${l.online ? "online" : "offline"} · v${l.version}` + (l.online ? ` · WLAN ${l.rssi} dBm` : "") + (l.online && l.nacht ? " · Nacht" : "")
       : "noch keine Meldung";
     const s2 = document.createElement("small");
     s2.textContent = n === ich() ? "deine Lampe" : "die andere";
@@ -307,7 +307,12 @@ const zugangDialog = $("#zugang");
 zugangDialog.addEventListener("cancel", (e) => { if (!zugang?.pass) e.preventDefault(); });
 zugangDialog.addEventListener("close", () => {
   const f = new FormData($("#zugang-form"));
-  const neu = { nr: Number(f.get("nr")), pass: f.get("pass"), host: (f.get("host") || "").trim() || undefined };
+  const neu = {
+    nr: Number(f.get("nr")),
+    pass: f.get("pass"),
+    host: (f.get("host") || "").trim() || undefined,
+    user: (f.get("user") || "").trim() || undefined,
+  };
   if (!neu.pass) return;
   localStorage.setItem("zugang", JSON.stringify(neu));
   location.reload();
@@ -315,6 +320,7 @@ zugangDialog.addEventListener("close", () => {
 if (zugang) {
   zugangDialog.querySelector("[name=nr]").value = zugang.nr;
   zugangDialog.querySelector("[name=host]").value = zugang.host || "";
+  zugangDialog.querySelector("[name=user]").value = zugang.user || "";
 }
 zugangDialog.querySelector("[name=host]").placeholder = STD_HOST;
 
@@ -325,6 +331,11 @@ function einstFuellen() {
   einstForm.name.value = lampen[n].name || "";
   einstForm.partner.value = lampen[n].partner || "";
   for (const f of ["discord", "watel", "wakey"]) einstForm[f].value = "";
+  einstForm.nacht_von.value = lampen[n].nacht_von ?? 23;
+  einstForm.nacht_bis.value = lampen[n].nacht_bis ?? 8;
+  einstForm.hell.value = lampen[n].hell ?? 255;
+  einstForm.hell_nacht.value = lampen[n].hell_nacht ?? 12;
+  helligkeitTexte();
   einstForm.discord.placeholder = lampen[n].discord ? "eingerichtet (leer lassen = behalten)" : "https://discord.com/api/webhooks/...";
   einstForm.watel.placeholder = lampen[n].whatsapp ? "eingerichtet (leer lassen = behalten)" : "+49...";
 }
@@ -335,6 +346,12 @@ $("#einstellungen-knopf").addEventListener("click", () => {
   einst.showModal();
 });
 einstForm.lampe.addEventListener("change", einstFuellen);
+function helligkeitTexte() {
+  $("#hell-wert").textContent = Math.round(einstForm.hell.value / 2.55) + " %";
+  $("#helln-wert").textContent = Math.round(einstForm.hell_nacht.value / 2.55) + " %";
+}
+einstForm.hell.addEventListener("input", helligkeitTexte);
+einstForm.hell_nacht.addEventListener("input", helligkeitTexte);
 einst.addEventListener("close", () => {
   if (einst.returnValue !== "speichern") return;
   einst.returnValue = "";
@@ -343,6 +360,10 @@ einst.addEventListener("close", () => {
   for (const f of ["name", "partner", "discord", "watel", "wakey"]) {
     const v = einstForm[f].value.trim();
     if (v && v !== (lampen[n][f] ?? "")) config[f] = v;
+  }
+  for (const f of ["nacht_von", "nacht_bis", "hell", "hell_nacht"]) {
+    const v = Number(einstForm[f].value);
+    if (einstForm[f].value !== "" && v !== lampen[n][f]) config[f] = v;
   }
   if (!Object.keys(config).length) { toast("Nichts geändert"); return; }
   if (befehl(n, { config })) toast(`Gespeichert auf ${lampenName(n)}`);

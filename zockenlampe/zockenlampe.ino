@@ -15,7 +15,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.3.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -31,6 +31,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
 #include <esp_ota_ops.h>
+#include <esp_task_wdt.h>
 #include <time.h>
 #include "standard.h"
 #include "anim.h"
@@ -51,6 +52,8 @@ const uint32_t STATUS_MS = 5UL * 60 * 1000;     // Zustand an den Server melden
 const uint32_t PRUEF_MS = 5UL * 60 * 1000;      // neue Version muss so schnell ins Internet kommen, sonst Rueckfall
 const uint32_t PROBE_MS = 3UL * 60 * 1000;      // neuer Server muss so schnell erreichbar sein, sonst Rueckfall
 const uint32_t MANIFEST_MS = 6UL * 3600 * 1000; // Update-Liste so oft pruefen
+const uint32_t WAECHTER_MS = 60UL * 1000;       // haengt die Lampe so lange, Neustart
+const uint32_t OFFLINE_NEUSTART_MS = 10UL * 60 * 1000;  // so lange ohne Server: Neustart
 
 // ---------- Einstellungen (auf der Lampe gespeichert) ----------
 struct Config {
@@ -62,6 +65,8 @@ struct Config {
   String thema, manifest;
   String discord;           // Discord-Webhook-Link (leer = aus)
   String waTel, waKey;      // WhatsApp ueber CallMeBot: Telefonnummer und Schluessel (leer = aus)
+  uint8_t nachtVon, nachtBis;  // Nachtmodus von/bis (volle Stunden); gleich = aus
+  uint8_t hell, hellNacht;     // Display-Helligkeit 0..255 tagsueber / nachts in Ruhe
 };
 Config cfg;
 Preferences prefs;
@@ -82,6 +87,10 @@ void cfgLaden(const char* ns, Config& c) {
   c.discord = prefs.getString("discord", "");
   c.waTel = prefs.getString("watel", "");
   c.waKey = prefs.getString("wakey", "");
+  c.nachtVon = prefs.getUChar("nvon", 23);
+  c.nachtBis = prefs.getUChar("nbis", 8);
+  c.hell = prefs.getUChar("hell", 255);
+  c.hellNacht = prefs.getUChar("helln", 12);
   prefs.end();
 }
 
@@ -101,6 +110,10 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putString("discord", c.discord);
   prefs.putString("watel", c.waTel);
   prefs.putString("wakey", c.waKey);
+  prefs.putUChar("nvon", c.nachtVon);
+  prefs.putUChar("nbis", c.nachtBis);
+  prefs.putUChar("hell", c.hell);
+  prefs.putUChar("helln", c.hellNacht);
   prefs.end();
 }
 
@@ -139,6 +152,7 @@ void logf(const char* fmt, ...) {
 Modus modus = RUHE;
 uint32_t modusSeit = 0;
 bool partnerOnline = false;
+uint32_t neustarts = 0;           // seit dem ersten Einschalten (fuer die Fehlersuche)
 bool pruefeNeueVersion = false;  // frisch aufgespielte Version, noch nicht bestaetigt
 bool probeServer = false;        // neue Server-Einstellungen, noch nicht bestaetigt
 
@@ -212,20 +226,162 @@ void textUmbruch(const String& t, int y, int size, int maxZeilen, uint16_t farbe
   if (zeile.length() && zeilen < maxZeilen) textMitte(zeile, y + zeilen * 10 * size, size, farbe);
 }
 
+// ---------- Ruhebild: Uhr unter Pixel-Sternenhimmel ----------
+// Aufbau (240 x 240):  Name des anderen + Punkt (oben), grosse Uhr, Datum,
+// Himmel mit Sternen und gelegentlicher Sternschnuppe, Hinweise (unten).
+const uint16_t HIMMEL = RGB(8, 8, 28);
+const int STERNE = 46;
+int16_t sternX[STERNE], sternY[STERNE];
+int ruheMinute = -1;
+
+// Bereiche, in denen keine Sterne liegen (Text)
+bool imTextBereich(int x, int y) {
+  return (y < 34) || (y > 52 && y < 146) || (y > 196);
+}
+
+void sterneVerteilen() {
+  int n = 0;
+  for (uint32_t i = 0; n < STERNE && i < 2000; i++) {
+    uint32_t h = hashZahl(i * 2654435761u + 17);
+    int x = 4 + h % 232, y = 4 + (h >> 10) % 232;
+    if (imTextBereich(x, y) || imTextBereich(x + 2, y + 2)) continue;
+    sternX[n] = x; sternY[n] = y; n++;
+  }
+  for (; n < STERNE; n++) { sternX[n] = -10; sternY[n] = -10; }
+}
+
+uint16_t sternFarbe(int i, uint8_t stufe) {
+  // drei Helligkeiten, leicht unterschiedliche Toene
+  static const uint16_t f[3][3] = {
+    {RGB(60, 60, 90), RGB(150, 150, 200), RGB(255, 255, 255)},
+    {RGB(70, 60, 40), RGB(200, 170, 110), RGB(255, 230, 160)},
+    {RGB(40, 60, 80), RGB(120, 170, 220), RGB(200, 230, 255)},
+  };
+  return f[i % 3][stufe];
+}
+
+void sternMalen(int i, uint8_t stufe) {
+  if (sternX[i] < 0) return;
+  int g = (i % 5 == 0) ? 3 : 2;
+  tft.fillRect(sternX[i], sternY[i], g, g, sternFarbe(i, stufe));
+}
+
+static const char* WOCHENTAG[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
+static const char* MONAT[] = {"Jan", "Feb", "Mar", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
+
+// Uhr und Datum ueber einen kleinen Zwischenspeicher zeichnen: kein Flackern beim Minutenwechsel
+void uhrZeichnen() {
+  struct tm t;
+  bool zeit = getLocalTime(&t, 0);
+  ruheMinute = zeit ? t.tm_min : -2;
+  GFXcanvas16* cv = new (std::nothrow) GFXcanvas16(240, 90);
+  bool direkt = !cv || !cv->getBuffer();
+  Adafruit_GFX& g = direkt ? (Adafruit_GFX&)tft : (Adafruit_GFX&)*cv;
+  int oy = direkt ? 54 : 0;
+  if (direkt) { delete cv; cv = nullptr; tft.fillRect(0, 54, 240, 90, HIMMEL); }
+  else cv->fillScreen(HIMMEL);
+
+  char uhr[6] = "--:--";
+  if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", t.tm_hour, t.tm_min);
+  // Schatten + Schrift im Pixel-Look
+  g.setTextSize(7);
+  int w = 5 * 6 * 7 - 7;
+  int x = (240 - w) / 2;
+  g.setTextColor(RGB(40, 30, 90)); g.setCursor(x + 4, oy + 8 + 4); g.print(uhr);
+  g.setTextColor(nachtJetzt() ? RGB(150, 140, 220) : RGB(255, 225, 120)); g.setCursor(x, oy + 8); g.print(uhr);
+
+  if (zeit) {
+    char datum[24];
+    snprintf(datum, sizeof(datum), "%s %d. %s", WOCHENTAG[t.tm_wday], t.tm_mday, MONAT[t.tm_mon]);
+    g.setTextSize(2);
+    g.setTextColor(RGB(150, 150, 200));
+    int dw = strlen(datum) * 12 - 2;
+    g.setCursor((240 - dw) / 2, oy + 70);
+    g.print(datum);
+  }
+  if (cv) { tft.drawRGBBitmap(0, 54, cv->getBuffer(), 240, 90); delete cv; }
+}
+
 void bildRuhe() {
-  tft.fillScreen(ST77XX_BLACK);
-  textMitte("Zocken-Lampe", 18, 2, 0x8410);
-  textMitte(toLcd(cfg.partner), 80, 3);
-  uint16_t f = partnerOnline ? ST77XX_GREEN : 0x8410;
-  tft.fillCircle(70, 134, 7, f);
-  tft.setCursor(86, 127); tft.setTextSize(2); tft.setTextColor(f);
-  tft.print(partnerOnline ? "online" : "offline");
-  textMitte("Knopf druecken =", 172, 2, 0xC618);
-  textMitte("Bock zu zocken?", 194, 2, 0xC618);
-  textMitte("lang = Animation schicken", 216, 1, 0x8410);
-  tft.setTextSize(1); tft.setTextColor(0x4208);
-  tft.setCursor(4, 230); tft.print(mqtt.connected() ? "" : "keine Verbindung");
-  tft.setCursor(200, 230); tft.print("v" FW_VERSION);
+  tft.fillScreen(HIMMEL);
+  for (int i = 0; i < STERNE; i++) sternMalen(i, 1);
+
+  // Name des anderen mit Online-Punkt
+  String n = toLcd(cfg.partner);
+  tft.setTextSize(2);
+  int w = n.length() * 12 + 18;
+  int x = max(4, (240 - w) / 2);
+  uint16_t f = partnerOnline ? ST77XX_GREEN : RGB(90, 90, 120);
+  tft.fillRect(x, 12, 10, 10, f);
+  if (partnerOnline) tft.drawRect(x - 2, 10, 14, 14, RGB(30, 110, 50));
+  tft.setTextColor(partnerOnline ? ST77XX_WHITE : RGB(130, 130, 160));
+  tft.setCursor(x + 18, 10);
+  tft.print(n);
+
+  uhrZeichnen();
+
+  textMitte("kurz: Bock zu zocken?", 206, 1, RGB(170, 170, 210));
+  textMitte("lang: Animation schicken", 218, 1, RGB(110, 110, 150));
+  tft.setTextSize(1); tft.setTextColor(RGB(70, 70, 100));
+  tft.setCursor(4, 231); tft.print(mqtt.connected() ? "" : "keine Verbindung");
+  tft.setCursor(204, 231); tft.print("v" FW_VERSION);
+}
+
+// Laeuft in der Hauptschleife, solange Ruhe ist: Sterne funkeln, Sternschnuppen, Uhr.
+void ruheAnimieren() {
+  static uint32_t letzterStern = 0, naechsteSchnuppe = 20000, letzterSchritt = 0;
+  static int sx = -1, sy = 0, schritt = 0;
+  uint32_t jetzt = millis();
+
+  struct tm t;
+  if (getLocalTime(&t, 0) ? t.tm_min != ruheMinute : ruheMinute == -1) uhrZeichnen();
+
+  if (jetzt - letzterStern > 180) {
+    letzterStern = jetzt;
+    int i = esp_random() % STERNE;
+    sternMalen(i, esp_random() % 3);
+  }
+
+  if (sx < 0 && jetzt > naechsteSchnuppe && !nachtJetzt()) {
+    sx = 10 + esp_random() % 80; sy = 150 + esp_random() % 10; schritt = 0;
+  }
+  if (sx >= 0 && jetzt - letzterSchritt > 25) {
+    letzterSchritt = jetzt;
+    // Kopf zeichnen, Schweif ausblenden
+    auto punkt = [&](int k) { return std::make_pair(sx + k * 4, sy + k * 1); };
+    auto [hx, hy] = punkt(schritt);
+    if (hy < 194 && hx < 236) tft.fillRect(hx, hy, 3, 2, ST77XX_WHITE);
+    if (schritt >= 1) { auto [a, b] = punkt(schritt - 1); tft.fillRect(a, b, 3, 2, RGB(200, 200, 255)); }
+    if (schritt >= 3) { auto [a, b] = punkt(schritt - 3); tft.fillRect(a, b, 3, 2, RGB(90, 90, 150)); }
+    if (schritt >= 7) { auto [a, b] = punkt(schritt - 7); tft.fillRect(a, b, 3, 2, HIMMEL); }
+    schritt++;
+    if (schritt > 7 && (hx > 236 || hy > 194)) {
+      // letzte Reste wegwischen und Sterne in der Bahn neu malen
+      for (int k = schritt - 7; k < schritt; k++) { auto [a, b] = punkt(k); tft.fillRect(a, b, 3, 2, HIMMEL); }
+      for (int i = 0; i < STERNE; i++) if (sternY[i] >= 146 && sternY[i] <= 196) sternMalen(i, 1);
+      sx = -1;
+      naechsteSchnuppe = jetzt + 15000 + esp_random() % 30000;
+    }
+  }
+}
+
+// ---------- Nachtmodus und Helligkeit ----------
+bool istNacht() {
+  if (cfg.nachtVon == cfg.nachtBis) return false;
+  struct tm t;
+  if (!getLocalTime(&t, 0)) return false;
+  int h = t.tm_hour;
+  return cfg.nachtVon > cfg.nachtBis ? (h >= cfg.nachtVon || h < cfg.nachtBis)
+                                     : (h >= cfg.nachtVon && h < cfg.nachtBis);
+}
+bool nachtJetzt() { return istNacht() && modus == RUHE; }
+
+void helligkeitAnwenden() {
+  static int letzte = -1;
+  int soll = nachtJetzt() ? cfg.hellNacht : cfg.hell;
+  if (soll == letzte) return;
+  letzte = soll;
+  ledcWrite(PIN_BL, soll);
 }
 
 void bildNachricht(uint16_t bg, const String& titel, const String& von, const char* hinweis) {
@@ -274,8 +430,9 @@ void zuRuhe() {
   modus = RUHE; modusSeit = millis();
   ringSetzen(0, false);
   bildRuhe();
+  helligkeitAnwenden();
 }
-void setzeModus(Modus m) { modus = m; modusSeit = millis(); }
+void setzeModus(Modus m) { modus = m; modusSeit = millis(); helligkeitAnwenden(); }
 
 // ---------- Statistik ----------
 void statLaden() {
@@ -335,6 +492,13 @@ void statusSenden() {
   d["rssi"] = WiFi.RSSI();
   d["discord"] = cfg.discord.length() > 0;
   d["whatsapp"] = cfg.waTel.length() > 0 && cfg.waKey.length() > 0;
+  d["nacht"] = istNacht();
+  d["nacht_von"] = cfg.nachtVon;
+  d["nacht_bis"] = cfg.nachtBis;
+  d["hell"] = cfg.hell;
+  d["hell_nacht"] = cfg.hellNacht;
+  d["neustarts"] = neustarts;
+  d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
   char buf[448];
@@ -517,6 +681,7 @@ void spielAnimation(const char* name, const String& von) {
   melodie(TON_ANIM, 8);
   uint32_t start = millis();
   while (millis() - start < 6000) {
+    esp_task_wdt_reset();
     uint32_t t = millis() - start;
     bildZeichnen(*cv, name, t);
     tft.drawRGBBitmap(0, 0, cv->getBuffer(), ANIM_W, ANIM_H);
@@ -575,6 +740,10 @@ void configEmpfangen(JsonObject c) {
   if (c["discord"].is<const char*>()) neu.discord = c["discord"].as<const char*>();
   if (c["watel"].is<const char*>()) neu.waTel = c["watel"].as<const char*>();
   if (c["wakey"].is<const char*>()) neu.waKey = c["wakey"].as<const char*>();
+  if (c["nacht_von"].is<int>()) neu.nachtVon = constrain(c["nacht_von"].as<int>(), 0, 23);
+  if (c["nacht_bis"].is<int>()) neu.nachtBis = constrain(c["nacht_bis"].as<int>(), 0, 23);
+  if (c["hell"].is<int>()) neu.hell = constrain(c["hell"].as<int>(), 5, 255);
+  if (c["hell_nacht"].is<int>()) neu.hellNacht = constrain(c["hell_nacht"].as<int>(), 0, 255);
   if (c["nr"].is<int>()) { neu.nr = c["nr"]; neustart = true; }
   if (c["pnr"].is<int>()) { neu.pnr = c["pnr"]; neustart = true; }
   if (c["thema"].is<const char*>()) { neu.thema = c["thema"].as<const char*>(); neustart = true; }
@@ -596,6 +765,7 @@ void configEmpfangen(JsonObject c) {
     ESP.restart();
   }
   cfg = neu;
+  helligkeitAnwenden();
   if (modus == RUHE) bildRuhe();
   statusSenden();
 }
@@ -702,6 +872,7 @@ bool update(const char* url, const char* sha) {
       if (Update.write(buf, n) != (size_t)n) { http.end(); return fehler("Schreibfehler"); }
       fertig += n;
       letzteDaten = millis();
+      esp_task_wdt_reset();
       int p = gesamt > 0 ? fertig * 100L / gesamt : 0;
       if (p != letzteAnzeige) { fortschritt(p); letzteAnzeige = p; }
     } else if (!http.connected() && gesamt <= 0) {
@@ -817,7 +988,8 @@ int knopf() {
 void setup() {
   Serial.begin(115200);
   Serial.println("=== ZOCKEN-LAMPE v" FW_VERSION " ===");
-  pinMode(PIN_BL, OUTPUT); digitalWrite(PIN_BL, HIGH);
+  ledcAttach(PIN_BL, 20000, 8);  // Display-Licht dimmbar (20 kHz: kein Pfeifen, kein Flackern)
+  ledcWrite(PIN_BL, 255);
   pinMode(PIN_BTN, INPUT_PULLUP);
   ring.begin(); ring.setBrightness(80); ring.clear(); ring.show();
   SPI.begin(PIN_CLK, -1, PIN_DIN, -1);
@@ -826,6 +998,11 @@ void setup() {
 
   cfgLaden("cfg", cfg);
   probeServer = sysFlag("probe");
+  prefs.begin("sys", false);
+  neustarts = prefs.getUInt("starts", 0) + 1;
+  prefs.putUInt("starts", neustarts);
+  prefs.end();
+  sterneVerteilen();
   esp_ota_img_states_t st;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
       st == ESP_OTA_IMG_PENDING_VERIFY) {
@@ -863,6 +1040,12 @@ void setup() {
   mqttVerbinden();
   if (pruefeNeueVersion) manifestPruefen(false);  // bestaetigt die Version auch ohne MQTT
   zuRuhe();
+
+  // Waechter: haengt die Hauptschleife laenger als 60 s, startet die Lampe neu.
+  // Erst hier, weil das WLAN-Einrichten oben bis zu 5 Minuten dauern darf.
+  esp_task_wdt_config_t wdt = {.timeout_ms = WAECHTER_MS, .idle_core_mask = 0, .trigger_panic = true};
+  if (esp_task_wdt_reconfigure(&wdt) != ESP_OK) esp_task_wdt_init(&wdt);
+  esp_task_wdt_add(NULL);
 }
 
 // ---------- Hauptschleife ----------
@@ -870,10 +1053,19 @@ void loop() {
   static uint32_t letzterVersuch = 0, letzterStatus = 0, letzteMinute = 0;
   static uint32_t letztesManifest = 60000 - MANIFEST_MS;  // erste Pruefung 1 Min nach dem Start
   static bool warVerbunden = true;
+  static uint32_t getrenntSeit = 0;
+  esp_task_wdt_reset();
 
   if (!mqtt.connected()) {
     if (warVerbunden && modus == RUHE) bildRuhe();
+    if (warVerbunden) getrenntSeit = millis();
     warVerbunden = false;
+    // Lange keine Verbindung (WLAN oder Server weg): Neustart hilft oft, z. B. nach Router-Neustart
+    if (millis() - getrenntSeit > OFFLINE_NEUSTART_MS && !probeServer) {
+      logf("%lu min ohne Server, Neustart\n", OFFLINE_NEUSTART_MS / 60000);
+      statSpeichern();
+      ESP.restart();
+    }
     if (WiFi.status() == WL_CONNECTED && millis() - letzterVersuch > 5000) {
       letzterVersuch = millis();
       if (mqttVerbinden() && modus == RUHE) bildRuhe();
@@ -944,5 +1136,11 @@ void loop() {
       break;
   }
   ringAktualisieren();
+  if (modus == RUHE) ruheAnimieren();
+  static uint32_t letzteHelligkeit = 0;
+  if (millis() - letzteHelligkeit > 10000) {  // Uebergang Tag/Nacht
+    letzteHelligkeit = millis();
+    helligkeitAnwenden();
+  }
   delay(5);
 }

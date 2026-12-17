@@ -33,7 +33,7 @@ Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf d
 | `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
 | `{"update_pruefen":true}` | Update-Liste sofort pruefen |
 | `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
-| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey` |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255) |
 | `{"neustart":true}` | Neustart |
 | `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
 | `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |

@@ -216,10 +216,15 @@
       <input name="pass" type="password" autocomplete="current-password" required autofocus>
     </label>
     <details>
-      <summary>Server ändern (nur bei Umzug)</summary>
-      <label>Server-Adresse
-        <input name="host" autocomplete="off" spellcheck="false">
-      </label>
+      <summary>Server oder Benutzer ändern (nur bei Umzug)</summary>
+      <div style="display:grid;gap:.8rem">
+        <label>Server-Adresse
+          <input name="host" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Benutzername (leer = lampe1 bzw. lampe2)
+          <input name="user" autocomplete="username" spellcheck="false">
+        </label>
+      </div>
     </details>
     <p class="hinweis" style="margin:0">Das Passwort bleibt nur auf diesem Gerät gespeichert.</p>
     <div class="dialog-knoepfe"><button type="submit" value="ok" class="blau">Verbinden</button></div>
@@ -238,6 +243,26 @@
     <label>Name des anderen
       <input name="partner" maxlength="20" autocomplete="off">
     </label>
+    <details>
+      <summary>Nachtmodus und Helligkeit</summary>
+      <div style="display:grid;gap:.8rem">
+        <div class="reihe" style="margin:0">
+          <label>Nacht ab (Uhr)
+            <input name="nacht_von" type="number" min="0" max="23" inputmode="numeric">
+          </label>
+          <label>bis (Uhr)
+            <input name="nacht_bis" type="number" min="0" max="23" inputmode="numeric">
+          </label>
+        </div>
+        <label>Helligkeit tagsüber: <output id="hell-wert"></output>
+          <input name="hell" type="range" min="5" max="255">
+        </label>
+        <label>Helligkeit nachts: <output id="helln-wert"></output>
+          <input name="hell_nacht" type="range" min="0" max="255">
+        </label>
+        <p class="hinweis" style="margin:0">Nachts wird das Display gedimmt. Kommt eine Nachricht, wird es hell. Gleiche Uhrzeit bei „ab“ und „bis“ schaltet den Nachtmodus aus.</p>
+      </div>
+    </details>
     <details>
       <summary>Handy-Benachrichtigung</summary>
       <div style="display:grid;gap:.8rem">
