@@ -1,7 +1,8 @@
 // Zocken-Lampe: Knopf druecken -> beim Freund leuchtet "Bock zu zocken?".
 //
 // Bedienung:
-//   Ruhe:            kurz druecken = "Bock zu zocken?" schicken, lang (1 s) = zufaellige Animation schicken
+//   Ruhe:            kurz druecken = "Bock zu zocken?" schicken, lang (1 s) = zufaellige Animation schicken,
+//                    doppelt = Schnellantwort (Einstellung "schnell", z. B. "Bin gleich da!")
 //   Anfrage kommt:   kurz = "Bin dabei", lang (1 s) = "Heute nicht"
 //   Anzeige/Warten:  kurz druecken = zurueck zur Ruhe
 //   Beim Einschalten 5 s gedrueckt halten = WLAN und Einstellungen neu einrichten
@@ -15,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.4.1"
+#define FW_VERSION "1.5.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -78,6 +79,9 @@ struct Config {
   uint8_t ringHell;            // 0..255
   bool ton, tonNacht;          // Ton an / nachts stumm
   String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
+  String uhr;                  // Uhr im Ruhebild: gross, klein, analog
+  String schnell;              // Text fuer Doppelklick
+  String dcToken, dcUser;      // Discord-Bot-Token und Discord-ID des anderen (leer = aus), siehe DISCORD-BOT.md
 };
 Config cfg;
 Preferences prefs;
@@ -109,6 +113,10 @@ void cfgLaden(const char* ns, Config& c) {
   c.ton = prefs.getBool("ton", true);
   c.tonNacht = prefs.getBool("tonn", true);
   c.meinStatus = prefs.getString("mstat", "");
+  c.uhr = prefs.getString("uhr", "gross");
+  c.schnell = prefs.getString("schnell", "Bin gleich da!");
+  c.dcToken = prefs.getString("dctok", "");
+  c.dcUser = prefs.getString("dcuser", "");
   prefs.end();
 }
 
@@ -139,6 +147,10 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putBool("ton", c.ton);
   prefs.putBool("tonn", c.tonNacht);
   prefs.putString("mstat", c.meinStatus);
+  prefs.putString("uhr", c.uhr);
+  prefs.putString("schnell", c.schnell);
+  prefs.putString("dctok", c.dcToken);
+  prefs.putString("dcuser", c.dcUser);
   prefs.end();
 }
 
@@ -178,6 +190,10 @@ Modus modus = RUHE;
 uint32_t modusSeit = 0;
 bool partnerOnline = false;
 String partnerStatus;             // "mein_status" des anderen
+String partnerSpiel;              // was der andere laut Discord gerade spielt ("" = nichts), siehe discord.h
+String partnerDcStatus;           // Discord-Status des anderen: online, idle, dnd, offline
+String dcZustand = "aus";         // Discord-Bot: aus, verbinde, verbunden, Token falsch, ...
+void dcSchleife(); void dcPause(); void dcWeiter(); void dcNeustart();
 uint32_t partnerZuletzt = 0;      // wann der andere zuletzt online war (Unix-Zeit)
 uint32_t termin = 0;              // zugesagter Zock-Termin (Unix-Zeit), 0 = keiner
 String offenerTermin;             // Uhrzeit einer Termin-Anfrage, die gerade angezeigt wird
@@ -188,6 +204,9 @@ bool probeServer = false;        // neue Server-Einstellungen, noch nicht bestae
 // Statistik fuer den Monatsverbrauch (fuer die App)
 char statMonat[8] = "";
 uint32_t statMin = 0, statTx = 0, statRx = 0;
+// Wochenstatistik (Montag bis Sonntag): seit = Datum des Montags als JJJJMMTT
+uint32_t wocheSeit = 0;
+uint16_t wAnf = 0, wBek = 0, wZu = 0, wAnim = 0;
 
 // ---------- Rueckfall bei kaputtem Update ----------
 // Eine neue Version gilt erst als gut, wenn sie das Internet erreicht (MQTT oder Update-Liste).
@@ -349,6 +368,44 @@ void statSpeichern() {
   prefs.end();
 }
 
+uint32_t wocheJetzt() {
+  time_t n = time(nullptr);
+  if (n < 1600000000) return 0;
+  struct tm t;
+  localtime_r(&n, &t);
+  t.tm_mday -= (t.tm_wday + 6) % 7;  // zurueck zum Montag
+  t.tm_hour = 12;
+  mktime(&t);
+  return (t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday;
+}
+void wocheSpeichern() {
+  prefs.begin("sys", false);
+  prefs.putUInt("wseit", wocheSeit);
+  prefs.putUShort("wanf", wAnf); prefs.putUShort("wbek", wBek);
+  prefs.putUShort("wzu", wZu); prefs.putUShort("wanim", wAnim);
+  prefs.end();
+}
+void wocheLaden() {
+  prefs.begin("sys", true);
+  wocheSeit = prefs.getUInt("wseit", 0);
+  wAnf = prefs.getUShort("wanf", 0); wBek = prefs.getUShort("wbek", 0);
+  wZu = prefs.getUShort("wzu", 0); wAnim = prefs.getUShort("wanim", 0);
+  prefs.end();
+}
+void wochePruefen() {
+  uint32_t w = wocheJetzt();
+  if (w && w != wocheSeit) {
+    wocheSeit = w;
+    wAnf = wBek = wZu = wAnim = 0;
+    wocheSpeichern();
+  }
+}
+void wocheZaehlen(uint16_t& z) {
+  wochePruefen();
+  z++;
+  wocheSpeichern();
+}
+
 void statMonatPruefen() {
   struct tm t;
   if (!getLocalTime(&t, 0)) return;
@@ -407,10 +464,21 @@ void statusSenden() {
   d["mein_status"] = cfg.meinStatus;
   d["termin"] = termin;
   d["partner_zuletzt"] = partnerZuletzt;
+  d["uhr"] = cfg.uhr;
+  d["schnell"] = cfg.schnell;
+  d["dc"] = dcZustand;
+  if (partnerSpiel.length()) d["partner_spiel"] = partnerSpiel;
+  if (partnerDcStatus.length()) d["partner_dc"] = partnerDcStatus;
+  JsonObject w = d["woche"].to<JsonObject>();
+  w["seit"] = wocheSeit;
+  w["anfragen"] = wAnf;
+  w["bekommen"] = wBek;
+  w["zusagen"] = wZu;
+  w["animationen"] = wAnim;
   d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
-  char buf[900];
+  char buf[1300];
   size_t n = serializeJson(d, buf);
   mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
 }
@@ -425,7 +493,12 @@ void sende(const char* typ, const char* text = nullptr, const char* anim = nullp
   char buf[256];
   size_t n = serializeJson(d, buf);
   bool ok = mqtt.publish(tPartnerIn.c_str(), (const uint8_t*)buf, n, false);
-  if (ok) statTx++;
+  if (ok) {
+    statTx++;
+    if (!strcmp(typ, "anfrage")) wocheZaehlen(wAnf);
+    else if (!strcmp(typ, "dabei")) wocheZaehlen(wZu);
+    else if (!strcmp(typ, "anim")) wocheZaehlen(wAnim);
+  }
   logf("Gesendet %s: %s\n", ok ? "ok" : "FEHLER", buf);
 }
 
@@ -447,6 +520,11 @@ String urlKodieren(const String& s) {
 
 // Schickt einen Text an Discord (Webhook) und/oder WhatsApp (CallMeBot), falls eingerichtet.
 void benachrichtigen(const String& text) {
+  if (cfg.discord.length() || (cfg.waTel.length() && cfg.waKey.length())) dcPause();
+  benachrichtigenJetzt(text);
+  dcWeiter();
+}
+void benachrichtigenJetzt(const String& text) {
   if (cfg.discord.length()) {
     WiFiClientSecure s; WiFiClient e; HTTPClient http;
     if (httpOeffnen(http, s, e, cfg.discord)) {
@@ -691,6 +769,9 @@ void nachrichtEmpfangen(JsonDocument& d) {
   String von = toLcd(d["von"] | cfg.partner.c_str());
   statRx++;
   offenerTermin = "";
+  if (!strcmp(typ, "anfrage") || !strcmp(typ, "termin")) wocheZaehlen(wBek);
+  else if (!strcmp(typ, "dabei")) wocheZaehlen(wZu);
+  else if (!strcmp(typ, "anim")) wocheZaehlen(wAnim);
   if (!strcmp(typ, "termin")) {
     offenerTermin = d["zeit"] | "";
     setzeModus(ANFRAGE);
@@ -752,6 +833,11 @@ void configEmpfangen(JsonObject c) {
   if (c["ton"].is<bool>()) neu.ton = c["ton"];
   if (c["ton_nacht"].is<bool>()) neu.tonNacht = c["ton_nacht"];
   if (c["mein_status"].is<const char*>()) neu.meinStatus = c["mein_status"].as<const char*>();
+  if (c["uhr"].is<const char*>()) neu.uhr = c["uhr"].as<const char*>();
+  if (c["schnell"].is<const char*>()) neu.schnell = String(c["schnell"].as<const char*>()).substring(0, 40);
+  bool dcNeu = false;
+  if (c["dc_token"].is<const char*>()) { neu.dcToken = c["dc_token"].as<const char*>(); neu.dcToken.trim(); dcNeu = true; }
+  if (c["dc_user"].is<const char*>()) { neu.dcUser = c["dc_user"].as<const char*>(); neu.dcUser.trim(); dcNeu = true; }
   if (c["nr"].is<int>()) { neu.nr = c["nr"]; neustart = true; }
   if (c["pnr"].is<int>()) { neu.pnr = c["pnr"]; neustart = true; }
   if (c["thema"].is<const char*>()) { neu.thema = c["thema"].as<const char*>(); neustart = true; }
@@ -773,6 +859,7 @@ void configEmpfangen(JsonObject c) {
     ESP.restart();
   }
   cfg = neu;
+  if (dcNeu) dcNeustart();
   helligkeitAnwenden();
   if (modus == RUHE) bildRuhe();
   statusSenden();
@@ -855,6 +942,7 @@ bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach
 
 bool update(const char* url, const char* sha) {
   logf("Update von %s\n", url);
+  dcPause();
   bildspeicherFrei();  // Platz fuer die zweite verschluesselte Verbindung
   tft.fillScreen(ST77XX_BLACK);
   textMitte("Update...", 90, 3);
@@ -867,6 +955,7 @@ bool update(const char* url, const char* sha) {
     bildNachricht(ST77XX_RED, "Update fehlgeschlagen", "", was);
     delay(5000);
     bildspeicherHolen();
+    dcWeiter();
     zuRuhe();
     return false;
   };
@@ -932,6 +1021,12 @@ int versionVergleich(const char* a, const char* b) {
 }
 
 bool manifestPruefen(bool installieren) {
+  dcPause();
+  bool ok = manifestPruefenJetzt(installieren);
+  dcWeiter();
+  return ok;
+}
+bool manifestPruefenJetzt(bool installieren) {
   logf("Update-Liste pruefen: %s\n", cfg.manifest.c_str());
   if (!cfg.manifest.length() || WiFi.status() != WL_CONNECTED) { logf("Update-Liste: kein Link oder kein WLAN\n"); return false; }
   WiFiClientSecure sicher;
@@ -1005,18 +1100,25 @@ void wlanEinrichten(bool erzwingen) {
 }
 
 // ---------- Knopf ----------
-// Liefert 1 = kurz, 2 = lang, 0 = nichts (beim Loslassen ausgewertet)
+// Liefert 1 = kurz, 2 = lang, 3 = doppelt, 0 = nichts.
+// Ein kurzer Druck zaehlt erst, wenn 0,35 s kein zweiter folgt.
+const uint32_t DOPPEL_MS = 350;
 int knopf() {
-  static bool war = false;
-  static uint32_t seit = 0;
+  static bool war = false, wartet = false;
+  static uint32_t seit = 0, losgelassen = 0;
   bool ist = digitalRead(PIN_BTN) == LOW;
   if (ist && !war) { seit = millis(); war = true; }
   if (!ist && war) {
     war = false;
     uint32_t d = millis() - seit;
     if (d < 40) return 0;
-    return d >= 1000 ? 2 : 1;
+    if (d >= 1000) { wartet = false; return 2; }
+    if (wartet) { wartet = false; return 3; }
+    wartet = true;
+    losgelassen = millis();
+    return 0;
   }
+  if (wartet && !ist && millis() - losgelassen > DOPPEL_MS) { wartet = false; return 1; }
   return 0;
 }
 
@@ -1066,13 +1168,14 @@ void setup() {
 
   configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
   statLaden();
+  wocheLaden();
   themenSetzen();
 
   netTls.useBuiltinCACertBundle();
   mqtt.setClient(cfg.tls ? (Client&)netTls : (Client&)netPlain);
   mqtt.setServer(cfg.host.c_str(), cfg.port);
   mqtt.setCallback(mqttEmpfang);
-  mqtt.setBufferSize(1024);
+  mqtt.setBufferSize(1536);
   mqtt.setKeepAlive(60);
   logf("lampe%d -> lampe%d, Server %s:%d\n", cfg.nr, cfg.pnr, cfg.host.c_str(), cfg.port);
   mqttVerbinden();
@@ -1131,6 +1234,7 @@ void loop() {
   if (millis() - letzteMinute >= 60000) {
     letzteMinute = millis();
     statMonatPruefen();
+    wochePruefen();
     if (mqtt.connected()) statMin++;
     // solange der andere online ist, "zuletzt online" mitfuehren
     if (partnerOnline && time(nullptr) > 1600000000) partnerZuletzt = time(nullptr);
@@ -1175,6 +1279,13 @@ void loop() {
         melodie(TON_GESENDET, 2);
         spielAnimation(a, "");  // selbst kurz sehen, was rausging
         zuRuhe();
+      } else if (k == 3) {  // doppelt: Schnellantwort
+        sende("text", cfg.schnell.c_str());
+        melodie(TON_GESENDET, 2);
+        setzeModus(ANZEIGE);
+        bildNachricht(0x780F, toLcd(cfg.schnell), "", "gesendet");
+        delay(1500);
+        zuRuhe();
       } else if (k == 1) {
         sende("anfrage");
         melodie(TON_GESENDET, 2);
@@ -1187,7 +1298,7 @@ void loop() {
       if (k || dauer > ANFRAGE_MS) zuRuhe();
       break;
     case ANFRAGE:
-      if (k == 1) {
+      if (k == 1 || k == 3) {
         sende("dabei", nullptr, nullptr, offenerTermin.c_str());
         if (offenerTermin.length()) { uint32_t z = terminZeitpunkt(offenerTermin.c_str()); if (z) terminSetzen(z); }
         melodie(TON_GESENDET, 2); zuRuhe();
@@ -1200,6 +1311,7 @@ void loop() {
       break;
   }
   ringAktualisieren();
+  dcSchleife();
   if (modus == RUHE) ruheAnimieren();
   static uint32_t letzteHelligkeit = 0;
   if (millis() - letzteHelligkeit > 10000) {  // Uebergang Tag/Nacht
@@ -1208,3 +1320,6 @@ void loop() {
   }
   delay(5);
 }
+
+// Discord-Bot (nur aktiv, wenn eingerichtet)
+#include "discord.h"

@@ -355,6 +355,30 @@ uint8_t statusFarbe(const String& code) {
   return FB(204, 204, 204);
 }
 
+// Zeigeruhr mit Stunden-, Minuten- und Sekundenzeiger
+void analogUhr(GFXcanvas8& c, const struct tm& tt, bool zeit, uint8_t uf) {
+  const int cx = 120, cy = 100, r = 50;
+  c.fillCircle(cx, cy, r, FB(0, 0, 51));
+  c.drawCircle(cx, cy, r, uf);
+  c.drawCircle(cx, cy, r - 1, uf);
+  for (int i = 0; i < 12; i++) {
+    float a = i * PI / 6, l = i % 3 ? 5 : 10;
+    c.drawLine(cx + sinf(a) * (r - 4), cy - cosf(a) * (r - 4), cx + sinf(a) * (r - 4 - l), cy - cosf(a) * (r - 4 - l), uf);
+  }
+  if (!zeit) return;
+  auto zeiger = [&](float a, int l, int dicke, uint8_t f) {
+    for (int d = -dicke / 2; d <= dicke / 2; d++) {
+      float ox = d * cosf(a), oy = d * sinf(a);
+      c.drawLine(cx + ox, cy + oy, cx + sinf(a) * l + ox, cy - cosf(a) * l + oy, f);
+    }
+  };
+  zeiger(((tt.tm_hour % 12) + tt.tm_min / 60.0f) * PI / 6, 27, 3, FB(255, 255, 255));
+  zeiger((tt.tm_min + tt.tm_sec / 60.0f) * PI / 30, 40, 2, FB(255, 255, 255));
+  float s = tt.tm_sec * PI / 30;
+  c.fillCircle(cx + sinf(s) * 42, cy - cosf(s) * 42, 2, FB(255, 51, 51));
+  c.fillCircle(cx, cy, 3, uf);
+}
+
 void ruheMalen(uint32_t t) {
   GFXcanvas8& c = *leinwand;
   szeneMalen(c, t);
@@ -368,7 +392,12 @@ void ruheMalen(uint32_t t) {
   schrift(c, n, 10, 2, partnerOnline ? FB(255, 255, 255) : FB(204, 204, 204), x + 16);
   String zeile2 = partnerOnline ? statusText(partnerStatus) : "";
   uint8_t f2 = statusFarbe(partnerStatus);
-  if (!partnerOnline && partnerZuletzt > 1600000000) {
+  if (partnerSpiel.length()) {  // laut Discord (z. B. PS5)
+    zeile2 = toLcd("spielt " + partnerSpiel);
+    if (zeile2.length() > 39) zeile2 = zeile2.substring(0, 38) + ".";
+    f2 = FB(102, 255, 102);
+  } else
+ if (!partnerOnline && partnerZuletzt > 1600000000) {
     struct tm z, jetzt;
     time_t pz = partnerZuletzt;
     localtime_r(&pz, &z);
@@ -382,19 +411,27 @@ void ruheMalen(uint32_t t) {
   }
   if (zeile2.length()) schrift(c, zeile2, 30, 1, f2, -1);
 
-  // Uhr und Datum
+  // Uhr und Datum (Stil: gross, klein, analog)
   struct tm tt;
   bool zeit = getLocalTime(&tt, 0);
   char uhr[6] = "--:--";
   if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", tt.tm_hour, tt.tm_min);
   uint8_t uf = nachtJetzt() ? FB(153, 153, 255) : FB(255, 230, 102);
-  // Doppelpunkt blinkt
-  if ((t / 1000) % 2 && zeit) uhr[2] = ' ';
-  schrift(c, uhr, 58, 7, uf, -1);
+  if ((t / 1000) % 2 && zeit) uhr[2] = ' ';  // Doppelpunkt blinkt
+  int yDatum = 122, yTermin = 148;
+  if (cfg.uhr == "analog") {
+    analogUhr(c, tt, zeit, uf);
+    yDatum = 160; yTermin = 184;
+  } else if (cfg.uhr == "klein") {
+    schrift(c, uhr, 50, 4, uf, -1);
+    yDatum = 92; yTermin = 116;
+  } else {
+    schrift(c, uhr, 58, 7, uf, -1);
+  }
   if (zeit) {
     char datum[24];
     snprintf(datum, sizeof(datum), "%s %d. %s", WOCHENTAG[tt.tm_wday], tt.tm_mday, MONAT[tt.tm_mon]);
-    schrift(c, datum, 122, 2, FB(204, 204, 255), -1);
+    schrift(c, datum, yDatum, 2, FB(204, 204, 255), -1);
   }
 
   // Zock-Termin
@@ -404,12 +441,16 @@ void ruheMalen(uint32_t t) {
     localtime_r(&tz, &z);
     char b[40];
     snprintf(b, sizeof(b), "%02d:%02d zocken!", z.tm_hour, z.tm_min);
-    schrift(c, b, 148, 2, FB(255, 204, 0), -1);
+    schrift(c, b, yTermin, 2, FB(255, 204, 0), -1);
   }
 
   // Fuss
   if (!mqtt.connected()) schrift(c, "keine Verbindung", 228, 1, FB(255, 102, 102), -1);
-  else schrift(c, "kurz: Bock zu zocken?  lang: Animation", 228, 1, FB(204, 204, 204), -1);
+  else if (wAnf + wBek > 0 && (t / 6000) % 2) {  // abwechselnd: Wochenstatistik
+    char b[40];
+    snprintf(b, sizeof(b), "Diese Woche: %dx Bock, %dx dabei", wAnf + wBek, wZu);
+    schrift(c, b, 228, 1, FB(255, 230, 102), -1);
+  } else schrift(c, "kurz: Bock?  2x: Schnell  lang: Animation", 228, 1, FB(204, 204, 204), -1);
 }
 
 // Ersatz, wenn der Speicher fuer das ganze Bild fehlt
