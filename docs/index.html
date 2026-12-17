@@ -48,6 +48,11 @@
         </form>
       </section>
 
+      <section aria-labelledby="h-woche">
+        <h2 id="h-woche">Diese Woche</h2>
+        <div class="woche" id="woche"></div>
+      </section>
+
       <section aria-labelledby="h-termin">
         <h2 id="h-termin">Zock-Termin</h2>
         <p class="hinweis oben" id="termin-aktiv" hidden></p>
@@ -94,6 +99,7 @@
 
       <section aria-labelledby="h-display">
         <h2 id="h-display">Display</h2>
+        <div class="chips" id="uhr-chips" role="radiogroup" aria-label="Uhr"></div>
         <label>Helligkeit tagsüber <output id="hell-wert"></output>
           <input type="range" id="hell" min="5" max="255">
         </label>
@@ -122,6 +128,14 @@
           </label>
         </div>
         <p class="hinweis">Leuchtet, solange nichts los ist. Nachts aus.</p>
+      </section>
+
+      <section aria-labelledby="h-schnell">
+        <h2 id="h-schnell">Schnellantwort (Knopf 2x drücken)</h2>
+        <form class="zeile" id="schnell-form">
+          <input id="schnell" maxlength="40" aria-labelledby="h-schnell" autocomplete="off">
+          <button type="submit">Speichern</button>
+        </form>
       </section>
 
       <section aria-labelledby="h-ton">

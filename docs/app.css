@@ -135,6 +135,12 @@ output { color: var(--text); font-weight: 600; }
 .hg[data-hg="feuer"] i { background: radial-gradient(ellipse at 50% 85%, #ffeb82 0 8%, #ff9120 14%, #dc3714 22%, transparent 32%), linear-gradient(transparent 85%, #23160e 85%), linear-gradient(#040412, #2d120c); }
 .hg[data-hg="zufall"] i { background: conic-gradient(from 45deg, #28165a 0 16%, #96326e 0 33%, #ff5a82 0 50%, #005a96 0 66%, #374155 0 83%, #dc3714 0); }
 
+.woche { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; text-align: center; }
+.woche div { background: var(--panel-2); padding: .6rem .3rem; }
+.woche b { display: block; font-size: 1.6rem; color: var(--gold); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.woche small { color: var(--muted); font-size: .78rem; }
+#uhr-chips { margin-bottom: .8rem; }
+
 .hinweis { color: var(--muted); font-size: .85rem; margin: .6rem 0 0; }
 .hinweis.oben { margin: 0 0 .6rem; }
 

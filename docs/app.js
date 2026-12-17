@@ -42,6 +42,11 @@ const HINTERGRUENDE = [
   ["feuer", "Lagerfeuer"],
   ["zufall", "Jeden Tag anders"],
 ];
+const UHREN = [
+  ["gross", "Große Uhr"],
+  ["klein", "Kleine Uhr"],
+  ["analog", "Zeigeruhr"],
+];
 const RING = [
   ["aus", "Aus"],
   ["an", "Dauerlicht"],
@@ -263,11 +268,27 @@ if (gemerkt && tabs.includes(gemerkt)) reiterWaehlen(gemerkt);
 // ---------- Anzeige ----------
 function allesZeigen() {
   partnerZeigen();
+  wocheZeigen();
   lampenZeigen();
   terminZeigen();
   fernbedienungFuellen();
   verbrauchZeigen();
   versionZeigen();
+}
+
+function wocheZeigen() {
+  const w = lampen[ich()].woche || {};
+  const box = $("#woche");
+  box.textContent = "";
+  for (const [zahl, text] of [[(w.anfragen || 0) + (w.bekommen || 0), "Mal Bock"], [w.zusagen || 0, "Mal dabei"], [w.animationen || 0, "Animationen"]]) {
+    const div = document.createElement("div");
+    const b = document.createElement("b");
+    b.textContent = zahl;
+    const sm = document.createElement("small");
+    sm.textContent = text;
+    div.append(b, sm);
+    box.append(div);
+  }
 }
 
 function partnerZeigen() {
@@ -276,7 +297,8 @@ function partnerZeigen() {
   $("#p-name").textContent = lampenName(anderer());
   $("#p-punkt").className = "punkt" + (p.online ? " an" : "");
   let text;
-  if (p.online) text = p.mein_status ? `online · ${STATUS_TEXT[p.mein_status] || p.mein_status}` : "online";
+  if (m.partner_spiel) text = `spielt ${m.partner_spiel}` + (p.online ? "" : " · Lampe offline");
+  else if (p.online) text = p.mein_status ? `online · ${STATUS_TEXT[p.mein_status] || p.mein_status}` : "online";
   else if (m.partner_zuletzt > 1.6e9) text = `zuletzt online ${wannText(m.partner_zuletzt)}`;
   else text = p.version ? "offline" : "noch keine Meldung";
   $("#p-status").textContent = text;
@@ -298,6 +320,7 @@ function lampenZeigen() {
     s.textContent = l.version
       ? `${l.online ? "online" : "offline"} · v${l.version}` + (l.online ? ` · WLAN ${l.rssi} dBm` : "") + (l.online && l.nacht ? " · Nacht" : "")
       : "noch keine Meldung";
+    if (l.dc && l.dc !== "aus") s.textContent += ` · Discord: ${l.dc}`;
     const s2 = document.createElement("small");
     s2.textContent = n === ich() ? "deine Lampe" : "die andere";
     div.append(b, s, s2);
@@ -349,6 +372,8 @@ function fernbedienungFuellen() {
   auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
   auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  auswahlKnoepfe($("#uhr-chips"), UHREN, l.uhr || "gross", (w, t) => config(n, { uhr: w }, t));
+  if (document.activeElement !== $("#schnell")) $("#schnell").value = l.schnell ?? "Bin gleich da!";
   auswahlKnoepfe($("#ring-chips"), RING, l.ring_effekt || "aus", (w, t) => config(n, { ring_effekt: w }, `Licht: ${t}`));
   // Regler nur fuellen, wenn gerade niemand daran zieht
   for (const [id, std] of [["hell", 255], ["hell_nacht", 12], ["ring_hell", 120], ["nacht_von", 23], ["nacht_bis", 8]]) {
@@ -396,6 +421,11 @@ for (const id of ["ton", "ton_nacht"]) {
   $("#" + id).addEventListener("change", (e) => config(ziel(), { [id]: e.target.checked }, "Gespeichert"));
 }
 $("#ziel-lampe").addEventListener("change", fernbedienungFuellen);
+$("#schnell-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("#schnell").value.trim();
+  if (v) config(ziel(), { schnell: v }, "Schnellantwort gespeichert");
+});
 $("#ping-knopf").addEventListener("click", () => {
   befehl(1, { ping: true }); befehl(2, { ping: true }); manifestLaden(); toast("Frage beide Lampen ab");
 });
