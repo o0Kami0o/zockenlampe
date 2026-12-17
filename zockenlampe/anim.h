@@ -142,6 +142,56 @@ const char* MOND[] = {
   "....KKKKKK..",
 };
 
+// Rakete
+const char* RAKETE[] = {
+  "....R....",
+  "...RWR...",
+  "..RWWWR..",
+  "..WWWWW..",
+  "..WBBBW..",
+  "..WBKBW..",
+  "..WBBBW..",
+  "..WWWWW..",
+  "..WWWWW..",
+  ".RWWWWWR.",
+  "RRWWWWWRR",
+  "RR.GGG.RR",
+  "R..GGG..R",
+};
+
+// Pokal
+const char* POKAL[] = {
+  "..YYYYYYYY..",
+  "YYYWYYYYYYYY",
+  "Y.YWYYYYYY.Y",
+  "Y.YWYYYYYY.Y",
+  ".YYYYYYYYYY.",
+  "..YYYYYYYY..",
+  "...YYYYYY...",
+  ".....YY.....",
+  ".....YY.....",
+  "....YYYY....",
+  "...CCCCCC...",
+  "...CCCCCC...",
+};
+
+// Gespenst
+const char* GEIST[] = {
+  "....WWWW....",
+  "..WWWWWWWW..",
+  ".WWWWWWWWWW.",
+  ".WWKKWWKKWW.",
+  "WWWKKWWKKWWW",
+  "WWWWWWWWWWWW",
+  "WWWWWKKWWWWW",
+  "WWWWKPPKWWWW",
+  "WWWWWKKWWWWW",
+  "WWWWWWWWWWWW",
+  "WWWWWWWWWWWW",
+  "WW.WWW.WWW.W",
+  "W...W...W...",
+};
+
 struct Figur { const char** zeilen; uint8_t h; };
 #define FIGUR(x) Figur{x, sizeof(x) / sizeof(x[0])}
 
@@ -154,5 +204,9 @@ const AnimInfo ANIMS[] = {
   {"herz", "<3"},
   {"pizza", "Snack-Alarm!"},
   {"zzz", "Gute Nacht"},
+  {"rakete", "Abflug!"},
+  {"pokal", "Sieg!"},
+  {"geist", "Buh!"},
+  {"go", "Ready? GO!"},
 };
 const int ANIM_ANZAHL = sizeof(ANIMS) / sizeof(ANIMS[0]);

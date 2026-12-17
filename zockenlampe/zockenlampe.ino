@@ -6,7 +6,7 @@
 //   Anzeige/Warten:  kurz druecken = zurueck zur Ruhe
 //   Beim Einschalten 5 s gedrueckt halten = WLAN und Einstellungen neu einrichten
 //
-// Alles Wichtige ist aus der Ferne aenderbar (siehe FERNWARTUNG.md):
+// Alles Wichtige ist aus der Ferne aenderbar (siehe README.md):
 //   - Einstellungen (Server, Passwort, Namen, ...) per MQTT-Befehl, mit automatischem Rueckfall
 //   - Programm-Updates per MQTT-Befehl ODER ueber die Update-Liste im Netz (alle 6 h)
 //
@@ -15,7 +15,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "1.4.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -35,6 +35,10 @@
 #include <time.h>
 #include "standard.h"
 #include "anim.h"
+// Bildspeicher (siehe ruhebild.ino)
+extern GFXcanvas16* animLeinwand;
+void bildspeicherHolen();
+void bildspeicherFrei();
 
 // Vor allen Funktionen, damit die automatisch erzeugten Deklarationen den Typ kennen
 enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE };
@@ -67,6 +71,12 @@ struct Config {
   String waTel, waKey;      // WhatsApp ueber CallMeBot: Telefonnummer und Schluessel (leer = aus)
   uint8_t nachtVon, nachtBis;  // Nachtmodus von/bis (volle Stunden); gleich = aus
   uint8_t hell, hellNacht;     // Display-Helligkeit 0..255 tagsueber / nachts in Ruhe
+  String hg;                   // Hintergrund im Ruhebild: sterne, stadt, sonne, aquarium, regen, feuer, zufall
+  String ringEffekt;           // Stimmungslicht in Ruhe: aus, an, atmen, regenbogen, kerze
+  uint32_t ringFarbe;          // 0xRRGGBB
+  uint8_t ringHell;            // 0..255
+  bool ton, tonNacht;          // Ton an / nachts stumm
+  String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
 };
 Config cfg;
 Preferences prefs;
@@ -91,6 +101,13 @@ void cfgLaden(const char* ns, Config& c) {
   c.nachtBis = prefs.getUChar("nbis", 8);
   c.hell = prefs.getUChar("hell", 255);
   c.hellNacht = prefs.getUChar("helln", 12);
+  c.hg = prefs.getString("hg", "sterne");
+  c.ringEffekt = prefs.getString("reff", "aus");
+  c.ringFarbe = prefs.getUInt("rfarbe", 0xFF8C28);
+  c.ringHell = prefs.getUChar("rhell", 120);
+  c.ton = prefs.getBool("ton", true);
+  c.tonNacht = prefs.getBool("tonn", true);
+  c.meinStatus = prefs.getString("mstat", "");
   prefs.end();
 }
 
@@ -114,6 +131,13 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putUChar("nbis", c.nachtBis);
   prefs.putUChar("hell", c.hell);
   prefs.putUChar("helln", c.hellNacht);
+  prefs.putString("hg", c.hg);
+  prefs.putString("reff", c.ringEffekt);
+  prefs.putUInt("rfarbe", c.ringFarbe);
+  prefs.putUChar("rhell", c.ringHell);
+  prefs.putBool("ton", c.ton);
+  prefs.putBool("tonn", c.tonNacht);
+  prefs.putString("mstat", c.meinStatus);
   prefs.end();
 }
 
@@ -152,6 +176,10 @@ void logf(const char* fmt, ...) {
 Modus modus = RUHE;
 uint32_t modusSeit = 0;
 bool partnerOnline = false;
+String partnerStatus;             // "mein_status" des anderen
+uint32_t partnerZuletzt = 0;      // wann der andere zuletzt online war (Unix-Zeit)
+uint32_t termin = 0;              // zugesagter Zock-Termin (Unix-Zeit), 0 = keiner
+String offenerTermin;             // Uhrzeit einer Termin-Anfrage, die gerade angezeigt wird
 uint32_t neustarts = 0;           // seit dem ersten Einschalten (fuer die Fehlersuche)
 bool pruefeNeueVersion = false;  // frisch aufgespielte Version, noch nicht bestaetigt
 bool probeServer = false;        // neue Server-Einstellungen, noch nicht bestaetigt
@@ -226,144 +254,7 @@ void textUmbruch(const String& t, int y, int size, int maxZeilen, uint16_t farbe
   if (zeile.length() && zeilen < maxZeilen) textMitte(zeile, y + zeilen * 10 * size, size, farbe);
 }
 
-// ---------- Ruhebild: Uhr unter Pixel-Sternenhimmel ----------
-// Aufbau (240 x 240):  Name des anderen + Punkt (oben), grosse Uhr, Datum,
-// Himmel mit Sternen und gelegentlicher Sternschnuppe, Hinweise (unten).
-const uint16_t HIMMEL = RGB(8, 8, 28);
-const int STERNE = 46;
-int16_t sternX[STERNE], sternY[STERNE];
-int ruheMinute = -1;
-
-// Bereiche, in denen keine Sterne liegen (Text)
-bool imTextBereich(int x, int y) {
-  return (y < 34) || (y > 52 && y < 146) || (y > 196);
-}
-
-void sterneVerteilen() {
-  int n = 0;
-  for (uint32_t i = 0; n < STERNE && i < 2000; i++) {
-    uint32_t h = hashZahl(i * 2654435761u + 17);
-    int x = 4 + h % 232, y = 4 + (h >> 10) % 232;
-    if (imTextBereich(x, y) || imTextBereich(x + 2, y + 2)) continue;
-    sternX[n] = x; sternY[n] = y; n++;
-  }
-  for (; n < STERNE; n++) { sternX[n] = -10; sternY[n] = -10; }
-}
-
-uint16_t sternFarbe(int i, uint8_t stufe) {
-  // drei Helligkeiten, leicht unterschiedliche Toene
-  static const uint16_t f[3][3] = {
-    {RGB(60, 60, 90), RGB(150, 150, 200), RGB(255, 255, 255)},
-    {RGB(70, 60, 40), RGB(200, 170, 110), RGB(255, 230, 160)},
-    {RGB(40, 60, 80), RGB(120, 170, 220), RGB(200, 230, 255)},
-  };
-  return f[i % 3][stufe];
-}
-
-void sternMalen(int i, uint8_t stufe) {
-  if (sternX[i] < 0) return;
-  int g = (i % 5 == 0) ? 3 : 2;
-  tft.fillRect(sternX[i], sternY[i], g, g, sternFarbe(i, stufe));
-}
-
-static const char* WOCHENTAG[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
-static const char* MONAT[] = {"Jan", "Feb", "Mar", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
-
-// Uhr und Datum ueber einen kleinen Zwischenspeicher zeichnen: kein Flackern beim Minutenwechsel
-void uhrZeichnen() {
-  struct tm t;
-  bool zeit = getLocalTime(&t, 0);
-  ruheMinute = zeit ? t.tm_min : -2;
-  GFXcanvas16* cv = new (std::nothrow) GFXcanvas16(240, 90);
-  bool direkt = !cv || !cv->getBuffer();
-  Adafruit_GFX& g = direkt ? (Adafruit_GFX&)tft : (Adafruit_GFX&)*cv;
-  int oy = direkt ? 54 : 0;
-  if (direkt) { delete cv; cv = nullptr; tft.fillRect(0, 54, 240, 90, HIMMEL); }
-  else cv->fillScreen(HIMMEL);
-
-  char uhr[6] = "--:--";
-  if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", t.tm_hour, t.tm_min);
-  // Schatten + Schrift im Pixel-Look
-  g.setTextSize(7);
-  int w = 5 * 6 * 7 - 7;
-  int x = (240 - w) / 2;
-  g.setTextColor(RGB(40, 30, 90)); g.setCursor(x + 4, oy + 8 + 4); g.print(uhr);
-  g.setTextColor(nachtJetzt() ? RGB(150, 140, 220) : RGB(255, 225, 120)); g.setCursor(x, oy + 8); g.print(uhr);
-
-  if (zeit) {
-    char datum[24];
-    snprintf(datum, sizeof(datum), "%s %d. %s", WOCHENTAG[t.tm_wday], t.tm_mday, MONAT[t.tm_mon]);
-    g.setTextSize(2);
-    g.setTextColor(RGB(150, 150, 200));
-    int dw = strlen(datum) * 12 - 2;
-    g.setCursor((240 - dw) / 2, oy + 70);
-    g.print(datum);
-  }
-  if (cv) { tft.drawRGBBitmap(0, 54, cv->getBuffer(), 240, 90); delete cv; }
-}
-
-void bildRuhe() {
-  tft.fillScreen(HIMMEL);
-  for (int i = 0; i < STERNE; i++) sternMalen(i, 1);
-
-  // Name des anderen mit Online-Punkt
-  String n = toLcd(cfg.partner);
-  tft.setTextSize(2);
-  int w = n.length() * 12 + 18;
-  int x = max(4, (240 - w) / 2);
-  uint16_t f = partnerOnline ? ST77XX_GREEN : RGB(90, 90, 120);
-  tft.fillRect(x, 12, 10, 10, f);
-  if (partnerOnline) tft.drawRect(x - 2, 10, 14, 14, RGB(30, 110, 50));
-  tft.setTextColor(partnerOnline ? ST77XX_WHITE : RGB(130, 130, 160));
-  tft.setCursor(x + 18, 10);
-  tft.print(n);
-
-  uhrZeichnen();
-
-  textMitte("kurz: Bock zu zocken?", 206, 1, RGB(170, 170, 210));
-  textMitte("lang: Animation schicken", 218, 1, RGB(110, 110, 150));
-  tft.setTextSize(1); tft.setTextColor(RGB(70, 70, 100));
-  tft.setCursor(4, 231); tft.print(mqtt.connected() ? "" : "keine Verbindung");
-  tft.setCursor(204, 231); tft.print("v" FW_VERSION);
-}
-
-// Laeuft in der Hauptschleife, solange Ruhe ist: Sterne funkeln, Sternschnuppen, Uhr.
-void ruheAnimieren() {
-  static uint32_t letzterStern = 0, naechsteSchnuppe = 20000, letzterSchritt = 0;
-  static int sx = -1, sy = 0, schritt = 0;
-  uint32_t jetzt = millis();
-
-  struct tm t;
-  if (getLocalTime(&t, 0) ? t.tm_min != ruheMinute : ruheMinute == -1) uhrZeichnen();
-
-  if (jetzt - letzterStern > 180) {
-    letzterStern = jetzt;
-    int i = esp_random() % STERNE;
-    sternMalen(i, esp_random() % 3);
-  }
-
-  if (sx < 0 && jetzt > naechsteSchnuppe && !nachtJetzt()) {
-    sx = 10 + esp_random() % 80; sy = 150 + esp_random() % 10; schritt = 0;
-  }
-  if (sx >= 0 && jetzt - letzterSchritt > 25) {
-    letzterSchritt = jetzt;
-    // Kopf zeichnen, Schweif ausblenden
-    auto punkt = [&](int k) { return std::make_pair(sx + k * 4, sy + k * 1); };
-    auto [hx, hy] = punkt(schritt);
-    if (hy < 194 && hx < 236) tft.fillRect(hx, hy, 3, 2, ST77XX_WHITE);
-    if (schritt >= 1) { auto [a, b] = punkt(schritt - 1); tft.fillRect(a, b, 3, 2, RGB(200, 200, 255)); }
-    if (schritt >= 3) { auto [a, b] = punkt(schritt - 3); tft.fillRect(a, b, 3, 2, RGB(90, 90, 150)); }
-    if (schritt >= 7) { auto [a, b] = punkt(schritt - 7); tft.fillRect(a, b, 3, 2, HIMMEL); }
-    schritt++;
-    if (schritt > 7 && (hx > 236 || hy > 194)) {
-      // letzte Reste wegwischen und Sterne in der Bahn neu malen
-      for (int k = schritt - 7; k < schritt; k++) { auto [a, b] = punkt(k); tft.fillRect(a, b, 3, 2, HIMMEL); }
-      for (int i = 0; i < STERNE; i++) if (sternY[i] >= 146 && sternY[i] <= 196) sternMalen(i, 1);
-      sx = -1;
-      naechsteSchnuppe = jetzt + 15000 + esp_random() % 30000;
-    }
-  }
-}
+// Ruhebild (Hintergruende, Uhr, Stimmungslicht): siehe ruhebild.ino
 
 // ---------- Nachtmodus und Helligkeit ----------
 bool istNacht() {
@@ -413,6 +304,7 @@ void ringAktualisieren() {
 
 // ---------- Toene ----------
 void melodie(const int* noten, int anzahl) {
+  if (!cfg.ton || (cfg.tonNacht && istNacht())) return;
   for (int i = 0; i < anzahl; i += 2) {
     if (noten[i]) tone(PIN_BUZ, noten[i], noten[i + 1]);
     delay(noten[i + 1] + 20);
@@ -432,7 +324,10 @@ void zuRuhe() {
   bildRuhe();
   helligkeitAnwenden();
 }
-void setzeModus(Modus m) { modus = m; modusSeit = millis(); helligkeitAnwenden(); }
+void setzeModus(Modus m) {
+
+  modus = m; modusSeit = millis(); helligkeitAnwenden();
+}
 
 // ---------- Statistik ----------
 void statLaden() {
@@ -498,20 +393,34 @@ void statusSenden() {
   d["hell"] = cfg.hell;
   d["hell_nacht"] = cfg.hellNacht;
   d["neustarts"] = neustarts;
+  time_t jetzt = time(nullptr);
+  if (jetzt > 1600000000) d["zeit"] = (uint32_t)jetzt;
+  d["hg"] = cfg.hg;
+  d["ring_effekt"] = cfg.ringEffekt;
+  char rf[8];
+  snprintf(rf, sizeof(rf), "#%06lX", (unsigned long)cfg.ringFarbe);
+  d["ring_farbe"] = rf;
+  d["ring_hell"] = cfg.ringHell;
+  d["ton"] = cfg.ton;
+  d["ton_nacht"] = cfg.tonNacht;
+  d["mein_status"] = cfg.meinStatus;
+  d["termin"] = termin;
+  d["partner_zuletzt"] = partnerZuletzt;
   d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
-  char buf[448];
+  char buf[900];
   size_t n = serializeJson(d, buf);
   mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
 }
 
-void sende(const char* typ, const char* text = nullptr, const char* anim = nullptr) {
+void sende(const char* typ, const char* text = nullptr, const char* anim = nullptr, const char* terminZeit = nullptr) {
   JsonDocument d;
   d["typ"] = typ;
   d["von"] = cfg.name;
   if (text) d["text"] = text;
   if (anim) d["name"] = anim;
+  if (terminZeit && *terminZeit) d["termin"] = terminZeit;
   char buf[256];
   size_t n = serializeJson(d, buf);
   bool ok = mqtt.publish(tPartnerIn.c_str(), (const uint8_t*)buf, n, false);
@@ -657,6 +566,69 @@ void bildZeichnen(GFXcanvas16& cv, const char* name, uint32_t t) {
       cv.setCursor(140 + phase / 40 + i * 10, 140 - phase / 16 - i * 20);
       cv.print("Z");
     }
+  } else if (!strcmp(name, "rakete")) {
+    uint16_t bg = RGB(8, 10, 35);
+    cv.fillScreen(bg);
+    float tempo = t < 1200 ? 0.3f : 0.3f + (t - 1200) / 220.0f;  // Sterne werden schneller
+    for (int i = 0; i < 40; i++) {
+      uint32_t h = hashZahl(i * 17 + 5);
+      int y = (int)((h >> 8) % 180 + t * tempo * (1 + i % 3) / 10) % 180;
+      cv.fillRect(h % 240, y, 2, 2 + (int)tempo, RGB(200, 200, 255));
+    }
+    int y = t < 1200 ? 70 : 70 - (int)(powf((t - 1200) / 1000.0f, 2) * 55);
+    int wackel = t < 1200 ? ((t / 40) % 3) - 1 : 0;
+    Figur f = FIGUR(RAKETE);
+    figurMalen(cv, f, 93 + wackel, y, 6, bg);
+    for (int i = 0; i < 10; i++) {  // Flammen
+      int l = 8 + esp_random() % (t < 1200 ? 14 : 40);
+      int x = 105 + i * 3;
+      cv.fillRect(x, y + 78, 3, l, i % 3 == 0 ? RGB(255, 230, 120) : RGB(255, 120, 30));
+    }
+  } else if (!strcmp(name, "pokal")) {
+    uint16_t bg = RGB(50, 10, 80);
+    cv.fillScreen(bg);
+    for (int i = 0; i < 70; i++) {  // Konfetti
+      uint32_t h = hashZahl(i * 29 + 3);
+      int y = (int)((h >> 8) % 200 + t / (5 + i % 4)) % 200 - 10;
+      int x = h % 240 + (int)(sinf(t / 250.0f + i) * 6);
+      uint16_t f = PALETTE[3 + (h >> 16) % 6].f;
+      cv.fillRect(x, y, 4, (t / 120 + i) % 2 ? 6 : 3, f);
+    }
+    int bob = (int)(sinf(t / 260.0f) * 6);
+    figurMalen(cv, FIGUR(POKAL), 60, 24 + bob, 10, bg);
+    for (int i = 0; i < 4; i++) {  // Funkeln
+      if ((t / 200 + i) % 4) continue;
+      int x = 50 + (hashZahl(i + t / 800) % 140), y = 20 + (hashZahl(i * 3 + t / 800) % 120);
+      cv.fillRect(x - 6, y, 13, 2, ST77XX_WHITE);
+      cv.fillRect(x, y - 6, 2, 13, ST77XX_WHITE);
+    }
+  } else if (!strcmp(name, "geist")) {
+    uint16_t bg = RGB(25, 8, 40);
+    cv.fillScreen(bg);
+    int x = 72 + (int)(sinf(t / 420.0f) * 50), y = 8 + (int)(sinf(t / 230.0f) * 8);
+    figurMalen(cv, FIGUR(GEIST), x, y, 8, bg);
+    if (t > 2200) {
+      cv.setTextSize(5);
+      cv.setTextColor((t / 150) % 2 ? RGB(255, 230, 40) : RGB(255, 80, 80));
+      cv.setCursor(60, 125);
+      cv.print("BUH!");
+    }
+  } else if (!strcmp(name, "go")) {
+    int stufe = t / 1400;
+    static const uint16_t bgs[4] = {RGB(160, 20, 30), RGB(200, 100, 0), RGB(190, 170, 0), RGB(0, 140, 50)};
+    uint16_t bg = bgs[min(stufe, 3)];
+    if (stufe >= 3 && (t / 120) % 2) bg = RGB(0, 200, 80);
+    cv.fillScreen(bg);
+    cv.setTextColor(ST77XX_WHITE);
+    if (stufe < 3) {
+      cv.setTextSize(15);
+      cv.setCursor(76, 32);
+      cv.print(3 - stufe);
+    } else {
+      cv.setTextSize(9);
+      cv.setCursor(39, 58);
+      cv.print("GO!");
+    }
   }
 }
 
@@ -668,9 +640,8 @@ void spielAnimation(const char* name, const String& von) {
   for (auto& a : ANIMS) if (!strcmp(a.name, name)) info = &a;
   if (!info) { logf("Unbekannte Animation: %s\n", name); return; }
   setzeModus(ANZEIGE);
-  GFXcanvas16* cv = new (std::nothrow) GFXcanvas16(ANIM_W, ANIM_H);
-  if (!cv || !cv->getBuffer()) {  // zu wenig Speicher: nur Text zeigen
-    delete cv;
+  GFXcanvas16* cv = animLeinwand;
+  if (!cv) {  // zu wenig Speicher: nur Text zeigen
     logf("Animation: kein Speicher\n");
     bildNachricht(0x780F, toLcd(info->titel), von, "kurz druecken = OK");
     return;
@@ -690,16 +661,42 @@ void spielAnimation(const char* name, const String& von) {
     ring.show();
     delay(15);
   }
-  delete cv;
   ringSetzen(ring.Color(160, 0, 255), true);
   logf("Animation %s gespielt\n", name);
+}
+
+// "20:00" -> naechster solcher Zeitpunkt (heute oder morgen)
+uint32_t terminZeitpunkt(const char* hhmm) {
+  int h, m;
+  if (sscanf(hhmm, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return 0;
+  time_t jetzt = time(nullptr);
+  if (jetzt < 1600000000) return 0;
+  struct tm t;
+  localtime_r(&jetzt, &t);
+  t.tm_hour = h; t.tm_min = m; t.tm_sec = 0;
+  time_t z = mktime(&t);
+  if (z < jetzt - 60) z += 24 * 3600;
+  return z;
+}
+void terminSetzen(uint32_t z) {
+  termin = z;
+  prefs.begin("sys", false); prefs.putUInt("termin", termin); prefs.end();
+  logf("Termin %lu\n", (unsigned long)termin);
+  statusSenden();
 }
 
 void nachrichtEmpfangen(JsonDocument& d) {
   const char* typ = d["typ"] | "";
   String von = toLcd(d["von"] | cfg.partner.c_str());
   statRx++;
-  if (!strcmp(typ, "anfrage")) {
+  offenerTermin = "";
+  if (!strcmp(typ, "termin")) {
+    offenerTermin = d["zeit"] | "";
+    setzeModus(ANFRAGE);
+    ringSetzen(ring.Color(255, 160, 0), true);
+    bildNachricht(0x8200, "Zocken um " + offenerTermin + "?", von, "kurz druecken = Bin dabei   lang = Heute nicht");
+    melodie(TON_ANFRAGE, 8);
+  } else if (!strcmp(typ, "anfrage")) {
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(0, 255, 0), true);
     bildNachricht(0x0400, "Bock zu zocken?", von, "kurz druecken = Bin dabei   lang = Heute nicht");
@@ -707,7 +704,9 @@ void nachrichtEmpfangen(JsonDocument& d) {
   } else if (!strcmp(typ, "dabei")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(0, 80, 255), false);
-    bildNachricht(0x001F, "Bin dabei!", von, "kurz druecken = OK");
+    const char* tz = d["termin"] | "";
+    if (*tz) { uint32_t z = terminZeitpunkt(tz); if (z) terminSetzen(z); }
+    bildNachricht(0x001F, *tz ? String("Bin dabei! ") + tz : String("Bin dabei!"), von, "kurz druecken = OK");
     melodie(TON_DABEI, 6);
   } else if (!strcmp(typ, "nein")) {
     setzeModus(ANZEIGE);
@@ -725,6 +724,7 @@ void nachrichtEmpfangen(JsonDocument& d) {
   // Handy-Benachrichtigung (Discord / WhatsApp), falls eingerichtet
   String vonRoh = d["von"] | cfg.partner.c_str();
   if (!strcmp(typ, "anfrage")) benachrichtigen(vonRoh + " hat Bock zu zocken!");
+  else if (!strcmp(typ, "termin")) benachrichtigen(vonRoh + " fragt: zocken um " + offenerTermin + "?");
   else if (!strcmp(typ, "dabei")) benachrichtigen(vonRoh + " ist dabei!");
   else if (!strcmp(typ, "nein")) benachrichtigen(vonRoh + ": heute nicht.");
 }
@@ -744,6 +744,13 @@ void configEmpfangen(JsonObject c) {
   if (c["nacht_bis"].is<int>()) neu.nachtBis = constrain(c["nacht_bis"].as<int>(), 0, 23);
   if (c["hell"].is<int>()) neu.hell = constrain(c["hell"].as<int>(), 5, 255);
   if (c["hell_nacht"].is<int>()) neu.hellNacht = constrain(c["hell_nacht"].as<int>(), 0, 255);
+  if (c["hg"].is<const char*>()) neu.hg = c["hg"].as<const char*>();
+  if (c["ring_effekt"].is<const char*>()) neu.ringEffekt = c["ring_effekt"].as<const char*>();
+  if (c["ring_farbe"].is<const char*>()) neu.ringFarbe = strtoul(c["ring_farbe"].as<const char*>() + (c["ring_farbe"].as<const char*>()[0] == '#'), nullptr, 16);
+  if (c["ring_hell"].is<int>()) neu.ringHell = constrain(c["ring_hell"].as<int>(), 0, 255);
+  if (c["ton"].is<bool>()) neu.ton = c["ton"];
+  if (c["ton_nacht"].is<bool>()) neu.tonNacht = c["ton_nacht"];
+  if (c["mein_status"].is<const char*>()) neu.meinStatus = c["mein_status"].as<const char*>();
   if (c["nr"].is<int>()) { neu.nr = c["nr"]; neustart = true; }
   if (c["pnr"].is<int>()) { neu.pnr = c["pnr"]; neustart = true; }
   if (c["thema"].is<const char*>()) { neu.thema = c["thema"].as<const char*>(); neustart = true; }
@@ -776,6 +783,7 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["config"].is<JsonObject>()) configEmpfangen(d["config"].as<JsonObject>());
   else if (d["neustart"] | false) ESP.restart();
   else if (d["ping"] | false) statusSenden();
+  else if (d["termin_loeschen"] | false) terminSetzen(0);
   else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
   else if (d["test_nachricht"] | false) benachrichtigen("Test von der Zocken-Lampe " + cfg.name);
   else if (d["log"].is<bool>()) { fernLog = d["log"]; logf("Fern-Log %s, v%s\n", fernLog ? "an" : "aus", FW_VERSION); }
@@ -792,7 +800,19 @@ void mqttEmpfang(char* topicPuffer, byte* payload, unsigned int len) {
   if (tIn == topic) nachrichtEmpfangen(d);
   else if (tCmd == topic) befehlEmpfangen(d);
   else if (tPartnerStatus == topic) {
-    partnerOnline = d["online"] | false;
+    bool online = d["online"] | false;
+    if (online) {
+      partnerStatus = d["mein_status"] | "";
+      uint32_t z = d["zeit"] | 0;
+      uint32_t jetzt = time(nullptr);
+      if (z > 1600000000) partnerZuletzt = z;
+      else if (jetzt > 1600000000) partnerZuletzt = jetzt;
+    } else if (partnerOnline) {
+      // gerade offline gegangen: Zeitpunkt merken (ueberlebt einen Neustart)
+      if (time(nullptr) > 1600000000) partnerZuletzt = time(nullptr);
+      prefs.begin("sys", false); prefs.putUInt("pzul", partnerZuletzt); prefs.end();
+    }
+    partnerOnline = online;
     if (modus == RUHE) bildRuhe();
   }
 }
@@ -834,6 +854,7 @@ bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach
 
 bool update(const char* url, const char* sha) {
   logf("Update von %s\n", url);
+  bildspeicherFrei();  // Platz fuer die zweite verschluesselte Verbindung
   tft.fillScreen(ST77XX_BLACK);
   textMitte("Update...", 90, 3);
   tft.drawRect(18, 148, 204, 20, ST77XX_WHITE);
@@ -844,6 +865,7 @@ bool update(const char* url, const char* sha) {
     Update.abort();
     bildNachricht(ST77XX_RED, "Update fehlgeschlagen", "", was);
     delay(5000);
+    bildspeicherHolen();
     zuRuhe();
     return false;
   };
@@ -898,6 +920,16 @@ bool update(const char* url, const char* sha) {
 
 // Update-Liste im Netz: {"version":"1.2.0","url":"https://.../zockenlampe.bin","sha256":"..."}
 // Funktioniert auch, wenn der MQTT-Server weg ist. Andere Versionsnummer = installieren.
+// "1.10.2" mit "1.9.0" vergleichen: >0 wenn a neuer ist
+int versionVergleich(const char* a, const char* b) {
+  int a1 = 0, a2 = 0, a3 = 0, b1 = 0, b2 = 0, b3 = 0;
+  sscanf(a, "%d.%d.%d", &a1, &a2, &a3);
+  sscanf(b, "%d.%d.%d", &b1, &b2, &b3);
+  if (a1 != b1) return a1 - b1;
+  if (a2 != b2) return a2 - b2;
+  return a3 - b3;
+}
+
 bool manifestPruefen(bool installieren) {
   logf("Update-Liste pruefen: %s\n", cfg.manifest.c_str());
   if (!cfg.manifest.length() || WiFi.status() != WL_CONNECTED) { logf("Update-Liste: kein Link oder kein WLAN\n"); return false; }
@@ -918,7 +950,10 @@ bool manifestPruefen(bool installieren) {
   versionBestaetigen();  // Internet geht, also ist diese Version brauchbar
   const char* v = d["version"] | "";
   logf("Update-Liste: Version %s (laeuft: %s)\n", v, FW_VERSION);
-  if (installieren && strlen(v) && strcmp(v, FW_VERSION) != 0) return update(d["url"] | "", d["sha256"] | "");
+  // Nur neuere Versionen installieren. Zurueckstufen nur, wenn die Liste "erzwingen": true enthaelt.
+  bool neuer = versionVergleich(v, FW_VERSION) > 0;
+  bool erzwingen = (d["erzwingen"] | false) && strcmp(v, FW_VERSION) != 0;
+  if (installieren && strlen(v) && (neuer || erzwingen)) return update(d["url"] | "", d["sha256"] | "");
   return true;
 }
 
@@ -988,6 +1023,7 @@ int knopf() {
 void setup() {
   Serial.begin(115200);
   Serial.println("=== ZOCKEN-LAMPE v" FW_VERSION " ===");
+  bildspeicherHolen();
   ledcAttach(PIN_BL, 20000, 8);  // Display-Licht dimmbar (20 kHz: kein Pfeifen, kein Flackern)
   ledcWrite(PIN_BL, 255);
   pinMode(PIN_BTN, INPUT_PULLUP);
@@ -1001,8 +1037,9 @@ void setup() {
   prefs.begin("sys", false);
   neustarts = prefs.getUInt("starts", 0) + 1;
   prefs.putUInt("starts", neustarts);
+  partnerZuletzt = prefs.getUInt("pzul", 0);
+  termin = prefs.getUInt("termin", 0);
   prefs.end();
-  sterneVerteilen();
   esp_ota_img_states_t st;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
       st == ESP_OTA_IMG_PENDING_VERIFY) {
@@ -1094,6 +1131,8 @@ void loop() {
     letzteMinute = millis();
     statMonatPruefen();
     if (mqtt.connected()) statMin++;
+    // solange der andere online ist, "zuletzt online" mitfuehren
+    if (partnerOnline && time(nullptr) > 1600000000) partnerZuletzt = time(nullptr);
     if (statMin % 10 == 0) statSpeichern();
   }
   if (mqtt.connected() && millis() - letzterStatus >= STATUS_MS) {
@@ -1103,6 +1142,26 @@ void loop() {
   if (millis() - letztesManifest >= MANIFEST_MS && modus == RUHE) {
     letztesManifest = millis();
     manifestPruefen(true);
+  }
+
+  // Erst wenn die Uhrzeit aus dem Internet da ist, stimmen Nachtmodus und Zeitstempel im Status
+  static bool zeitGemeldet = false;
+  if (!zeitGemeldet && time(nullptr) > 1600000000 && mqtt.connected()) {
+    zeitGemeldet = true;
+    helligkeitAnwenden();
+    statusSenden();
+  }
+  // Zock-Termin: Erinnerung zur Uhrzeit, alte Termine verfallen
+  if (termin && time(nullptr) > 1600000000) {
+    time_t jetzt = time(nullptr);
+    if (jetzt > (time_t)termin + 3 * 3600) terminSetzen(0);
+    else if (jetzt >= (time_t)termin && modus == RUHE) {
+      terminSetzen(0);
+      setzeModus(ANZEIGE);
+      ringSetzen(ring.Color(0, 255, 0), true);
+      bildNachricht(0x0400, "Zeit zum Zocken!", toLcd(cfg.partner), "kurz druecken = OK");
+      melodie(TON_ANFRAGE, 8);
+    }
   }
 
   int k = knopf();
@@ -1127,7 +1186,11 @@ void loop() {
       if (k || dauer > ANFRAGE_MS) zuRuhe();
       break;
     case ANFRAGE:
-      if (k == 1) { sende("dabei"); melodie(TON_GESENDET, 2); zuRuhe(); }
+      if (k == 1) {
+        sende("dabei", nullptr, nullptr, offenerTermin.c_str());
+        if (offenerTermin.length()) { uint32_t z = terminZeitpunkt(offenerTermin.c_str()); if (z) terminSetzen(z); }
+        melodie(TON_GESENDET, 2); zuRuhe();
+      }
       else if (k == 2) { sende("nein"); melodie(TON_GESENDET, 2); zuRuhe(); }
       else if (dauer > ANFRAGE_MS) zuRuhe();
       break;
