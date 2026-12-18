@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.5.2"
+#define FW_VERSION "1.5.3"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -81,6 +81,7 @@ struct Config {
   bool ton, tonNacht;          // Ton an / nachts stumm
   String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
   String uhr;                  // Uhr im Ruhebild: gross, klein, analog
+  uint16_t drehen;             // Display-Drehung nach links in Grad: 0, 90, 180, 270
   String schnell;              // Text fuer Doppelklick
   String dcToken, dcUser;      // Discord-Bot-Token und Discord-ID des anderen (leer = aus), siehe DISCORD-BOT.md
 };
@@ -115,6 +116,7 @@ void cfgLaden(const char* ns, Config& c) {
   c.tonNacht = prefs.getBool("tonn", true);
   c.meinStatus = prefs.getString("mstat", "");
   c.uhr = prefs.getString("uhr", "gross");
+  c.drehen = prefs.getUShort("dreh", 0);
   c.schnell = prefs.getString("schnell", "Bin gleich da!");
   c.dcToken = prefs.getString("dctok", "");
   c.dcUser = prefs.getString("dcuser", "");
@@ -149,6 +151,7 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putBool("tonn", c.tonNacht);
   prefs.putString("mstat", c.meinStatus);
   prefs.putString("uhr", c.uhr);
+  prefs.putUShort("dreh", c.drehen);
   prefs.putString("schnell", c.schnell);
   prefs.putString("dctok", c.dcToken);
   prefs.putString("dcuser", c.dcUser);
@@ -466,6 +469,7 @@ void statusSenden() {
   d["termin"] = termin;
   d["partner_zuletzt"] = partnerZuletzt;
   d["uhr"] = cfg.uhr;
+  d["drehen"] = cfg.drehen;
   d["schnell"] = cfg.schnell;
   d["dc"] = dcZustand;
   if (partnerSpiel.length()) d["partner_spiel"] = partnerSpiel;
@@ -812,6 +816,15 @@ void nachrichtEmpfangen(JsonDocument& d) {
   else if (!strcmp(typ, "nein")) benachrichtigen(vonRoh + ": heute nicht.");
 }
 
+// Display drehen: "drehen" zaehlt nach links (gegen den Uhrzeigersinn).
+// setRotation zaehlt im Uhrzeigersinn, deshalb 4 - Schritte.
+void drehungAnwenden() {
+  extern bool zeilenGueltig;
+  tft.setRotation((4 - cfg.drehen / 90) % 4);
+  tft.fillScreen(ST77XX_BLACK);
+  zeilenGueltig = false;  // Zeilen-Merker gelten fuer die alte Lage nicht mehr
+}
+
 // Einstellungen aus der Ferne. Server-Daten werden erst probiert:
 // klappt die Verbindung nicht innerhalb von 3 Minuten, gelten wieder die alten.
 void configEmpfangen(JsonObject c) {
@@ -835,6 +848,8 @@ void configEmpfangen(JsonObject c) {
   if (c["ton_nacht"].is<bool>()) neu.tonNacht = c["ton_nacht"];
   if (c["mein_status"].is<const char*>()) neu.meinStatus = c["mein_status"].as<const char*>();
   if (c["uhr"].is<const char*>()) neu.uhr = c["uhr"].as<const char*>();
+  bool drehNeu = false;
+  if (c["drehen"].is<int>()) { int g = ((c["drehen"].as<int>() / 90) % 4 + 4) % 4 * 90; drehNeu = g != cfg.drehen; neu.drehen = g; }
   if (c["schnell"].is<const char*>()) neu.schnell = String(c["schnell"].as<const char*>()).substring(0, 40);
   bool dcNeu = false;
   if (c["dc_token"].is<const char*>()) { neu.dcToken = c["dc_token"].as<const char*>(); neu.dcToken.trim(); dcNeu = true; }
@@ -861,6 +876,7 @@ void configEmpfangen(JsonObject c) {
   }
   cfg = neu;
   if (dcNeu) dcNeustart();
+  if (drehNeu) drehungAnwenden();
   helligkeitAnwenden();
   if (modus == RUHE) bildRuhe();
   statusSenden();
@@ -1169,6 +1185,7 @@ void setup() {
   tft.cp437(true);
 
   cfgLaden("cfg", cfg);
+  drehungAnwenden();
   probeServer = sysFlag("probe");
   prefs.begin("sys", false);
   neustarts = prefs.getUInt("starts", 0) + 1;

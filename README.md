@@ -9,7 +9,7 @@ Nachrichten laufen ueber einen MQTT-Server (zurzeit EMQX Serverless).
 | Ordner | Inhalt |
 |---|---|
 | `zockenlampe/` | Lampen-Programm (Arduino, Board `esp32:esp32:esp32`, eigene `partitions.csv`) |
-| `firmware/` | Update-Liste `manifest.json` und die Update-Dateien (`.bin`) |
+| `firmware/` | Update-Listen (`manifest-lampe1.json`, `manifest-lampe2.json`, `manifest.json` fuer neue Lampen) und die Update-Dateien (`.bin`) |
 | `docs/` | Web-App fuer das Handy: https://o0kami0o.github.io/zockenlampe/ |
 | `DISCORD-BOT.md` | Pruefung und Klick-Anleitung: Lampe als Discord-Bot (PS5-Status von Kim) |
 | `PASSWORT-WECHSEL.md` | Server-Passwort wechseln |
@@ -22,10 +22,13 @@ Passwoerter stehen hier nirgends. Sie werden bei der Einrichtung per Handy auf d
 1. In `zockenlampe/zockenlampe.ino` die `FW_VERSION` erhoehen.
 2. Bauen:
    `arduino-cli compile --fqbn esp32:esp32:esp32 --build-property upload.maximum_size=1835008 --output-dir build zockenlampe`
-3. `build/zockenlampe.ino.bin` als `firmware/zockenlampe-VERSION.bin` ablegen und in `firmware/manifest.json`
-   Version, Link und SHA-256 eintragen.
-4. Committen und pushen. Die Lampen holen sich das Update innerhalb von 6 Stunden,
-   sofort mit `node werkzeug/lampe.mjs cmd 1 '{"update_pruefen":true}'`.
+3. `build/zockenlampe.ino.bin` als `firmware/zockenlampe-VERSION.bin` ablegen und in der Update-Liste der Lampe
+   Version, Link und SHA-256 eintragen. **Jede Lampe hat ihre eigene Liste** (seit 18.12.2026):
+   `firmware/manifest-lampe1.json` fuer Lampe 1, `firmware/manifest-lampe2.json` fuer Lampe 2.
+   So bekommt nur die Lampe das Update, deren Liste du aenderst.
+4. Committen und pushen. Die Lampe holt sich das Update innerhalb von 6 Stunden,
+   sofort mit `node werkzeug/lampe.mjs cmd 2 '{"update_pruefen":true}'` (Nummer der Lampe).
+   GitHub haelt die Listen bis zu 5 Minuten im Zwischenspeicher: nach dem Pushen kurz warten.
 
 ## Ruhebild
 
@@ -51,7 +54,7 @@ sodass die Last gleichmaessig bleibt. Ganz weg bekommt man den Rest mit einem Ko
 | `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
 | `{"update_pruefen":true}` | Update-Liste sofort pruefen |
 | `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
-| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `jagdnacht`, `ruinenfeuer`, `drachenburg`, `neonbucht`, `zufall`), `uhr` (`gross`, `klein`, `analog`), `schnell` (Text fuer Doppelklick, max. 40 Zeichen), `dc_token`, `dc_user` (Discord-Bot, siehe [DISCORD-BOT.md](DISCORD-BOT.md); leer = aus), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `jagdnacht`, `ruinenfeuer`, `drachenburg`, `neonbucht`, `zufall`), `uhr` (`gross`, `klein`, `analog`), `drehen` (Display nach links drehen in Grad: `0`, `90`, `180`, `270`, ab 1.5.3), `schnell` (Text fuer Doppelklick, max. 40 Zeichen), `dc_token`, `dc_user` (Discord-Bot, siehe [DISCORD-BOT.md](DISCORD-BOT.md); leer = aus), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
 | `{"neustart":true}` | Neustart |
 | `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
 | `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |
@@ -61,7 +64,7 @@ sodass die Last gleichmaessig bleibt. Ganz weg bekommt man den Rest mit einem Ko
 Neue Server-Daten (`host`, `port`, `tls`, `user`, `pass`) werden 3 Minuten probiert;
 klappt die Verbindung nicht, gelten wieder die alten. Eine neue Programmversion,
 die 5 Minuten lang das Internet nicht erreicht, wird automatisch durch die alte ersetzt.
-Die Lampen installieren nur **neuere** Versionen. Zum Zurueckstufen in `manifest.json` `"erzwingen": true` setzen.
+Die Lampen installieren nur **neuere** Versionen. Zum Zurueckstufen in der Update-Liste der Lampe `"erzwingen": true` setzen und danach wieder entfernen.
 
 ## Nachrichten an `zockenlampe/lampeX/in`
 

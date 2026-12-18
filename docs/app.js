@@ -51,6 +51,12 @@ const UHREN = [
   ["klein", "Kleine Uhr"],
   ["analog", "Zeigeruhr"],
 ];
+const DREHUNGEN = [
+  ["0", "Normal"],
+  ["90", "90° nach links"],
+  ["180", "Auf dem Kopf"],
+  ["270", "90° nach rechts"],
+];
 const RING = [
   ["aus", "Aus"],
   ["an", "Dauerlicht"],
@@ -377,6 +383,9 @@ function fernbedienungFuellen() {
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
   auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   auswahlKnoepfe($("#uhr-chips"), UHREN, l.uhr || "gross", (w, t) => config(n, { uhr: w }, t));
+  // Drehen gibt es erst ab Firmware 1.5.3; aeltere Lampen melden kein "drehen"
+  $("#dreh-feld").hidden = l.drehen === undefined;
+  auswahlKnoepfe($("#dreh-chips"), DREHUNGEN, String(l.drehen ?? 0), (w, t) => config(n, { drehen: Number(w) }, `Display: ${t}`));
   if (document.activeElement !== $("#schnell")) $("#schnell").value = l.schnell ?? "Bin gleich da!";
   auswahlKnoepfe($("#ring-chips"), RING, l.ring_effekt || "aus", (w, t) => config(n, { ring_effekt: w }, `Licht: ${t}`));
   // Regler nur fuellen, wenn gerade niemand daran zieht
