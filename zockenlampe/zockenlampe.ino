@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.6.0"
+#define FW_VERSION "1.6.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -126,6 +126,9 @@ void cfgLaden(const char* ns, Config& c) {
   c.dcToken = prefs.getString("dctok", "");
   c.dcUser = prefs.getString("dcuser", "");
   prefs.end();
+  // Seit 1.6.1 hat jede Lampe ihre eigene Update-Liste (manifest-lampeN.json); die alte gemeinsame umstellen
+  if (c.manifest.endsWith("/firmware/manifest.json"))
+    c.manifest.replace("/firmware/manifest.json", "/firmware/manifest-lampe" + String(c.nr) + ".json");
 }
 
 void cfgSpeichern(const char* ns, const Config& c) {

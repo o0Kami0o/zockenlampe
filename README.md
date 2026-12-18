@@ -51,10 +51,13 @@ sodass die Last gleichmaessig bleibt. Ganz weg bekommt man den Rest mit einem Ko
 | Befehl | Wirkung |
 |---|---|
 | `{"ping":true}` | Status neu senden |
+| `{"wlan_neu":{"ssid":"Name","pass":"Passwort"}}` | WLAN speichern (ab 1.6.0; bis 8 WLANs, die Lampe nimmt automatisch das staerkste bekannte) |
+| `{"wlan_weg":"Name"}` | Gespeichertes WLAN vergessen |
+| `{"wlan_wechseln":"Name"}` | Sofort zu diesem gespeicherten WLAN wechseln (klappt es nicht, zurueck zum alten) |
 | `{"log":true}` / `{"log":false}` | Fern-Log auf `zockenlampe/lampeX/log` an/aus |
 | `{"update_pruefen":true}` | Update-Liste sofort pruefen |
 | `{"update":"URL","sha256":"..."}` | bestimmte Datei installieren |
-| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `jagdnacht`, `ruinenfeuer`, `drachenburg`, `neonbucht`, `zufall`), `uhr` (`gross`, `klein`, `analog`), `drehen` (Display nach links drehen in Grad: `0`, `90`, `180`, `270`, ab 1.5.3), `schnell` (Text fuer Doppelklick, max. 40 Zeichen), `dc_token`, `dc_user` (Discord-Bot, siehe [DISCORD-BOT.md](DISCORD-BOT.md); leer = aus), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
+| `{"config":{...}}` | Einstellungen aendern: `name`, `partner`, `nr`, `pnr`, `thema`, `manifest`, `host`, `port`, `tls`, `user`, `pass`, `discord`, `watel`, `wakey`, `nacht_von`, `nacht_bis` (Stunde, gleich = aus), `hell`, `hell_nacht` (0-255), `hg` (`sterne`, `stadt`, `sonne`, `aquarium`, `regen`, `feuer`, `jagdnacht` (Kampfszene Jaeger), `ruinenfeuer` (Kampfszene Ritter + Leuchtfeuer), `drachenburg`, `neonbucht`, `zufall`), `uhr` (`gross`, `klein`, `analog`), `drehen` (Display nach links drehen in Grad: `0`, `90`, `180`, `270`, ab 1.5.3), `schnell` (Text fuer Doppelklick, max. 40 Zeichen), `dc_token`, `dc_user` (Discord-Bot, siehe [DISCORD-BOT.md](DISCORD-BOT.md); leer = aus), `ring_effekt` (`aus`, `an`, `atmen`, `kerze`, `regenbogen`), `ring_farbe` (`"#RRGGBB"`), `ring_hell` (0-255), `ton`, `ton_nacht` (true/false), `mein_status` (`zockt`, `gleich`, `keine_zeit`, `schlaeft`, leer = keiner) |
 | `{"neustart":true}` | Neustart |
 | `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
 | `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |
