@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.5.1"
+#define FW_VERSION "1.5.2"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -48,6 +48,7 @@ enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE };
 // ---------- Pins (siehe Steckplan) ----------
 const int PIN_DIN = 32, PIN_CLK = 33, PIN_DC = 25, PIN_BL = 26, PIN_CS = 13;  // LCD, RST am EN-Pin
 const int PIN_BUZ = 27, PIN_BTN = 14, PIN_RING = 12;
+const int PIN_BTN_GND = 23;  // zweites Knopf-Kabel: dauerhaft LOW, Ersatz fuer einen GND-Pin (der ESP32 hat nur 3)
 const int RING_LEDS = 12;
 const uint32_t LCD_SPI_HZ = 24000000;  // 24 MHz flackerte im Test etwas weniger als 40 (getestet bis 40 MHz)
 
@@ -1160,6 +1161,7 @@ void setup() {
   bildspeicherHolen();
   ledcAttach(PIN_BL, 20000, 8);  // Display-Licht dimmbar (20 kHz: kein Pfeifen, kein Flackern)
   ledcWrite(PIN_BL, 255);
+  pinMode(PIN_BTN_GND, OUTPUT); digitalWrite(PIN_BTN_GND, LOW);
   pinMode(PIN_BTN, INPUT_PULLUP);
   ring.begin(); ring.setBrightness(80); ring.clear(); ring.show();
   SPI.begin(PIN_CLK, -1, PIN_DIN, -1);
