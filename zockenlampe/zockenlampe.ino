@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.6.1"
+#define FW_VERSION "1.7.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -739,6 +739,7 @@ void spielAnimation(const char* name, const String& von) {
   for (auto& a : ANIMS) if (!strcmp(a.name, name)) info = &a;
   if (!info) { logf("Unbekannte Animation: %s\n", name); return; }
   setzeModus(ANZEIGE);
+  paletteModus(-1);  // Animationen malen im Farbwuerfel, nicht in der HD-Palette
   Adafruit_GFX* cv = animLeinwand;
   if (!cv) {  // zu wenig Speicher: nur Text zeigen
     logf("Animation: kein Speicher\n");

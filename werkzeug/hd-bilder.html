@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<!-- Malt die HD-Hintergruende und Schriften der Lampe und gibt sie als C-Daten aus.
+     Aufruf: node hd-bauen.mjs (startet Edge ohne Fenster und schreibt zockenlampe/hd_daten.h) -->
+<meta charset="utf-8">
+<body>
+<pre id="out"></pre>
+<script>
+const W = 240, S = 4, BILDFARBEN = 224;
+let saat = 7;
+const zufall = () => ((saat = (saat * 1103515245 + 12345) >>> 0) / 4294967296);
+const z = (a, b) => a + zufall() * (b - a);
+
+function leinwand() {
+  const c = document.createElement("canvas");
+  c.width = c.height = W * S;
+  const g = c.getContext("2d");
+  g.scale(S, S);
+  return [c, g];
+}
+function verlauf(g, y0, y1, stops) {
+  const v = g.createLinearGradient(0, y0, 0, y1);
+  stops.forEach(([p, f]) => v.addColorStop(p, f));
+  return v;
+}
+function glanz(g, x, y, r, farbe, a) {
+  const v = g.createRadialGradient(x, y, 0, x, y, r);
+  v.addColorStop(0, farbe.replace("A", a));
+  v.addColorStop(1, farbe.replace("A", 0));
+  g.fillStyle = v;
+  g.fillRect(x - r, y - r, 2 * r, 2 * r);
+}
+function nebel(g, y, h, farbe, n) {
+  g.save();
+  g.filter = "blur(6px)";
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = farbe.replace("A", z(0.08, 0.22));
+    g.beginPath();
+    g.ellipse(z(-20, 260), y + z(0, h), z(30, 80), z(4, 10), 0, 0, 7);
+    g.fill();
+  }
+  g.restore();
+}
+function blutflecken(g, x, y, r, n, tropfen) {
+  for (let i = 0; i < n; i++) {
+    const a = z(0, 7), d = z(0, r) * z(0.3, 1);
+    g.fillStyle = `rgba(${z(90, 150) | 0},0,${z(4, 14) | 0},${z(0.6, 0.95)})`;
+    g.beginPath();
+    g.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.5, z(0.4, 3), z(0.3, 2), a, 0, 7);
+    g.fill();
+  }
+  for (let i = 0; i < tropfen; i++) {  // Laeufer nach unten
+    const tx = x + z(-r, r), l = z(4, 18);
+    g.fillStyle = `rgba(120,0,10,${z(0.6, 0.9)})`;
+    g.fillRect(tx, y, z(0.6, 1.4), l);
+    g.beginPath(); g.arc(tx + 0.5, y + l, z(0.8, 1.4), 0, 7); g.fill();
+  }
+}
+function vignette(g, staerke) {
+  const v = g.createRadialGradient(120, 120, 60, 120, 120, 175);
+  v.addColorStop(0, "rgba(0,0,0,0)");
+  v.addColorStop(1, `rgba(0,0,0,${staerke})`);
+  g.fillStyle = v;
+  g.fillRect(0, 0, W, W);
+}
+// Gotischer Turm mit Spitze und Fialen
+function turm(g, x, w, oben, unten, spitze, farbe, fenster) {
+  g.fillStyle = farbe;
+  g.fillRect(x, oben, w, unten - oben);
+  g.beginPath(); g.moveTo(x - 1, oben); g.lineTo(x + w / 2, oben - spitze); g.lineTo(x + w + 1, oben); g.fill();
+  for (const fx of [x - 1.5, x + w - 0.5]) {
+    g.beginPath(); g.moveTo(fx, oben + 2); g.lineTo(fx + 1, oben - spitze * 0.3); g.lineTo(fx + 2, oben + 2); g.fill();
+  }
+  g.fillRect(x + w / 2 - 0.3, oben - spitze - 4, 0.6, 4);
+  if (fenster) for (let y = oben + 6; y < unten - 8; y += 14) {
+    g.fillStyle = `rgba(255,${z(110, 160) | 0},60,${z(0.15, 0.55)})`;
+    g.beginPath(); g.moveTo(x + w / 2 - 1.5, y + 7); g.lineTo(x + w / 2 - 1.5, y + 2); g.arc(x + w / 2, y + 2, 1.5, Math.PI, 0); g.lineTo(x + w / 2 + 1.5, y + 7); g.fill();
+    g.fillStyle = farbe;
+  }
+}
+
+// ---------- Bild 1: Blutmond ueber der Kathedrale ----------
+function blutmond() {
+  saat = 11;
+  const [c, g] = leinwand();
+  g.fillStyle = verlauf(g, 0, 240, [[0, "#030104"], [0.4, "#1a0306"], [0.66, "#3c070b"], [1, "#0a0205"]]);
+  g.fillRect(0, 0, W, W);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(255,220,220,${z(0.1, 0.5)})`; g.fillRect(z(0, 240), z(0, 120), 0.6, 0.6); }
+  const mx = 168, my = 92, mr = 50;
+  glanz(g, mx, my, 125, "rgba(190,20,20,A)", 0.5);
+  const m = g.createRadialGradient(mx - 14, my - 14, 4, mx, my, mr);
+  m.addColorStop(0, "#ffb38c"); m.addColorStop(0.35, "#ef5238"); m.addColorStop(0.75, "#b3151a"); m.addColorStop(1, "#68060c");
+  g.fillStyle = m; g.beginPath(); g.arc(mx, my, mr, 0, 7); g.fill();
+  g.save(); g.beginPath(); g.arc(mx, my, mr, 0, 7); g.clip();
+  for (let i = 0; i < 140; i++) { g.fillStyle = `rgba(70,0,0,${z(0.06, 0.22)})`; g.beginPath(); g.arc(mx + z(-mr, mr), my + z(-mr, mr), z(1.5, 9), 0, 7); g.fill(); }
+  g.restore();
+  g.save(); g.filter = "blur(2.5px)";
+  for (let i = 0; i < 8; i++) { g.fillStyle = `rgba(12,2,5,${z(0.35, 0.7)})`; g.beginPath(); g.ellipse(z(60, 240), z(62, 135), z(40, 90), z(1.5, 4), 0, 0, 7); g.fill(); }
+  g.restore();
+  // ferne Stadt
+  for (let x = -5; x < 245; x += z(5, 12)) turm(g, x, z(5, 11), z(140, 175), 240, z(8, 30), "#2b0b12", zufall() < 0.4);
+  nebel(g, 165, 30, "rgba(140,40,50,A)", 18);
+  // Kathedrale
+  const k = "#0b0306";
+  g.fillStyle = k;
+  g.fillRect(14, 128, 116, 112);
+  g.beginPath(); g.moveTo(40, 128); g.lineTo(72, 96); g.lineTo(104, 128); g.fill();
+  turm(g, 22, 16, 72, 240, 46, k, true);
+  turm(g, 106, 16, 72, 240, 46, k, true);
+  turm(g, 62, 20, 110, 240, 26, k, false);
+  for (let x = 16; x < 130; x += 7) { g.beginPath(); g.moveTo(x, 129); g.lineTo(x + 1, 120); g.lineTo(x + 2, 129); g.fill(); }
+  // Rosette
+  glanz(g, 72, 138, 16, "rgba(255,120,40,A)", 0.35);
+  g.strokeStyle = "rgba(255,140,60,0.75)"; g.lineWidth = 0.8;
+  g.beginPath(); g.arc(72, 138, 8, 0, 7); g.stroke();
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(72, 138); g.lineTo(72 + Math.cos(a) * 8, 138 + Math.sin(a) * 8); g.stroke(); }
+  for (const fx of [44, 52, 92, 100]) {
+    g.fillStyle = "rgba(255,130,50,0.4)";
+    g.beginPath(); g.moveTo(fx - 2, 186); g.lineTo(fx - 2, 160); g.arc(fx, 160, 2, Math.PI, 0); g.lineTo(fx + 2, 186); g.fill();
+  }
+  // Strebeboegen
+  g.strokeStyle = k; g.lineWidth = 2;
+  for (const [a, b] of [[14, 0], [130, 150]]) { g.beginPath(); g.moveTo(a, 150); g.quadraticCurveTo((a + b) / 2, 140, b, 175); g.stroke(); }
+  // Daecher rechts
+  g.fillStyle = "#080205";
+  g.beginPath(); g.moveTo(140, 240); g.lineTo(140, 176); g.lineTo(165, 156); g.lineTo(190, 176); g.lineTo(190, 168); g.lineTo(214, 150); g.lineTo(240, 170); g.lineTo(240, 240); g.fill();
+  g.fillRect(170, 146, 5, 16); g.fillRect(222, 140, 4, 18);
+  // Wasserspeier
+  g.beginPath(); g.moveTo(206, 150); g.lineTo(198, 147); g.lineTo(196, 141); g.lineTo(200, 143); g.lineTo(203, 138); g.lineTo(206, 144); g.lineTo(212, 146); g.fill();
+  nebel(g, 185, 25, "rgba(150,50,60,A)", 22);
+  // Mauerkante vorn
+  g.fillStyle = "#060203"; g.fillRect(0, 206, W, 34);
+  g.fillStyle = "rgba(200,40,40,0.45)"; g.fillRect(0, 206, W, 0.8);
+  for (let x = 0; x < W; x += 14) { g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(x, 207, 0.6, 33); }
+  blutflecken(g, 60, 208, 16, 40, 6);
+  blutflecken(g, 190, 208, 10, 25, 4);
+  vignette(g, 0.7);
+  return c;
+}
+
+// ---------- Bild 2: Blutige Gasse ----------
+function gasse() {
+  saat = 23;
+  const [c, g] = leinwand();
+  const vx = 120, vy = 118;
+  g.fillStyle = verlauf(g, 0, 175, [[0, "#141a26"], [0.5, "#3a1a22"], [1, "#2a1418"]]);
+  g.fillRect(0, 0, W, W);
+  glanz(g, 122, 30, 40, "rgba(220,200,190,A)", 0.35);
+  g.fillStyle = "#d9c9b6"; g.beginPath(); g.arc(122, 30, 10, 0, 7); g.fill();
+  // ferner Turm im Nebel
+  turm(g, 112, 12, 70, 175, 40, "#2c2a38", false);
+  turm(g, 96, 8, 95, 175, 22, "#34303e", false);
+  nebel(g, 110, 60, "rgba(120,110,130,A)", 20);
+  // Tor am Ende
+  g.fillStyle = "#0c0709"; g.fillRect(100, 128, 40, 50);
+  g.fillStyle = "#1e1418"; g.beginPath(); g.moveTo(108, 178); g.lineTo(108, 146); g.arc(120, 146, 12, Math.PI, 0); g.lineTo(132, 178); g.fill();
+  glanz(g, 120, 160, 22, "rgba(255,150,70,A)", 0.25);
+  // Waende in Fluchtpunkt-Perspektive
+  const wand = (sx) => {
+    g.fillStyle = verlauf(g, 0, 240, [[0, "#0d0709"], [0.5, "#21151a"], [1, "#0b0607"]]);
+    g.beginPath();
+    if (sx < 0) { g.moveTo(0, -10); g.lineTo(100, 40); g.lineTo(100, 178); g.lineTo(0, 250); }
+    else { g.moveTo(240, -10); g.lineTo(140, 40); g.lineTo(140, 178); g.lineTo(240, 250); }
+    g.fill();
+  };
+  wand(-1); wand(1);
+  // Fenster und Fachwerk entlang der Waende
+  for (const seite of [-1, 1]) {
+    for (let i = 0; i < 6; i++) {
+      const t = i / 6, t2 = (i + 0.55) / 6;
+      const x1 = seite < 0 ? t * 100 : 240 - t * 100, x2 = seite < 0 ? t2 * 100 : 240 - t2 * 100;
+      const oben = (y) => y + (vy - y) * t, oben2 = (y) => y + (vy - y) * t2;
+      g.strokeStyle = "rgba(0,0,0,0.65)"; g.lineWidth = 1.5 * (1 - t);
+      g.beginPath(); g.moveTo(x1, oben(-10)); g.lineTo(x1, oben(250)); g.stroke();
+      if (i % 2 == 0 || zufall() < 0.5) {
+        const an = zufall() < 0.55;
+        g.fillStyle = an ? `rgba(255,${z(140, 180) | 0},80,${z(0.5, 0.85)})` : "rgba(6,4,6,0.9)";
+        g.beginPath(); g.moveTo(x1, oben(60)); g.lineTo(x2, oben2(60)); g.lineTo(x2, oben2(100)); g.lineTo(x1, oben(100)); g.fill();
+        if (an) glanz(g, (x1 + x2) / 2, (oben(80) + oben2(80)) / 2, 26 * (1 - t), "rgba(255,140,60,A)", 0.18);
+        g.strokeStyle = "rgba(0,0,0,0.8)"; g.lineWidth = 0.8 * (1 - t);
+        g.beginPath(); g.moveTo((x1 + x2) / 2, (oben(60) + oben2(60)) / 2); g.lineTo((x1 + x2) / 2, (oben(100) + oben2(100)) / 2); g.stroke();
+      }
+    }
+  }
+  // Pflaster
+  g.fillStyle = verlauf(g, 175, 240, [[0, "#1a1214"], [1, "#0c0708"]]);
+  g.beginPath(); g.moveTo(0, 250); g.lineTo(100, 178); g.lineTo(140, 178); g.lineTo(240, 250); g.fill();
+  for (let r = 0; r < 14; r++) {
+    const t = Math.pow(r / 14, 1.7), y = 178 + t * 66, h = 1 + t * 5, breite = 40 + t * 240;
+    for (let x = vx - breite / 2 + (r % 2) * h; x < vx + breite / 2; x += h * 2.2) {
+      g.fillStyle = `rgba(${z(40, 60) | 0},${z(32, 44) | 0},${z(36, 48) | 0},0.9)`;
+      g.beginPath(); g.ellipse(x, y, h * 0.95, h * 0.45, 0, 0, 7); g.fill();
+      g.fillStyle = "rgba(255,170,110,0.12)"; g.fillRect(x - h * 0.4, y - h * 0.35, h * 0.6, 0.5);
+    }
+  }
+  // Laternen mit Spiegelung auf dem nassen Pflaster
+  for (const [lx, ly, s] of [[36, 92, 1], [204, 92, 1], [92, 132, 0.45], [148, 132, 0.45]]) {
+    glanz(g, lx, ly, 46 * s, "rgba(255,150,60,A)", 0.45);
+    g.fillStyle = "#050304";
+    g.fillRect(lx < 120 ? lx - 10 * s : lx, ly - 9 * s, 10 * s, 1.2 * s);
+    g.fillRect(lx - 3.5 * s, ly - 8 * s, 7 * s, 2 * s);
+    g.fillStyle = "#ffd28a"; g.fillRect(lx - 2.5 * s, ly - 6 * s, 5 * s, 7 * s);
+    g.fillStyle = "#050304"; g.fillRect(lx - 0.4 * s, ly - 6 * s, 0.8 * s, 7 * s); g.fillRect(lx - 3.5 * s, ly + 1 * s, 7 * s, 1.5 * s);
+    g.save(); g.filter = "blur(2px)";
+    g.fillStyle = "rgba(255,160,80,0.22)"; g.fillRect(lx - 3 * s, 178 + (ly - 80) * 0.3 + 20 * s, 6 * s, 50 * s);
+    g.restore();
+  }
+  // Blutlache und Schleifspur
+  g.fillStyle = "rgba(70,0,6,0.85)";
+  g.beginPath(); g.moveTo(112, 180); g.quadraticCurveTo(100, 205, 96, 228); g.lineTo(140, 228); g.quadraticCurveTo(130, 200, 122, 180); g.fill();
+  const lache = g.createRadialGradient(118, 224, 2, 118, 224, 36);
+  lache.addColorStop(0, "#8e0a12"); lache.addColorStop(0.7, "#5a0007"); lache.addColorStop(1, "rgba(50,0,5,0)");
+  g.fillStyle = lache; g.beginPath(); g.ellipse(118, 226, 40, 13, 0, 0, 7); g.fill();
+  g.fillStyle = "rgba(255,150,140,0.35)"; g.beginPath(); g.ellipse(108, 222, 8, 1.2, -0.1, 0, 7); g.fill();
+  blutflecken(g, 150, 210, 20, 50, 0);
+  blutflecken(g, 70, 205, 14, 30, 0);
+  blutflecken(g, 28, 150, 12, 30, 7);
+  blutflecken(g, 212, 132, 10, 24, 6);
+  // Sarg an der rechten Wand
+  g.fillStyle = "#1d100c";
+  g.beginPath(); g.moveTo(190, 150); g.lineTo(204, 146); g.lineTo(214, 162); g.lineTo(210, 226); g.lineTo(196, 230); g.lineTo(186, 168); g.fill();
+  g.strokeStyle = "rgba(160,140,120,0.5)"; g.lineWidth = 0.7;
+  g.beginPath(); g.moveTo(194, 168); g.lineTo(208, 166); g.moveTo(201, 158); g.lineTo(202, 190); g.stroke();
+  nebel(g, 168, 30, "rgba(120,90,110,A)", 18);
+  vignette(g, 0.75);
+  return c;
+}
+
+// ---------- Verkleinern, Farben waehlen, Rauschen ----------
+function klein(c) {
+  let quelle = c;
+  for (let w = c.width / 2; w >= W; w /= 2) {
+    const n = document.createElement("canvas"); n.width = n.height = w;
+    const g = n.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(quelle, 0, 0, w, w);
+    quelle = n;
+  }
+  const d = quelle.getContext("2d").getImageData(0, 0, W, W).data;
+  saat = 99;
+  for (let i = 0; i < d.length; i += 4) { const n = (zufall() - 0.5) * 7; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+  return d;
+}
+function medianCut(d, n) {
+  const px = [];
+  for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2]]);
+  let kisten = [px];
+  while (kisten.length < n) {
+    let best = -1, bi = 0, bk = 0;
+    kisten.forEach((k, i) => {
+      if (k.length < 2) return;
+      for (let ch = 0; ch < 3; ch++) {
+        let lo = 255, hi = 0;
+        for (const p of k) { lo = Math.min(lo, p[ch]); hi = Math.max(hi, p[ch]); }
+        const wert = (hi - lo) * Math.sqrt(k.length);
+        if (wert > best) { best = wert; bi = i; bk = ch; }
+      }
+    });
+    if (best <= 0) break;
+    const k = kisten[bi].sort((a, b) => a[bk] - b[bk]);
+    kisten.splice(bi, 1, k.slice(0, k.length >> 1), k.slice(k.length >> 1));
+  }
+  const pal = kisten.map((k) => [0, 1, 2].map((ch) => Math.round(k.reduce((s, p) => s + p[ch], 0) / k.length)));
+  while (pal.length < n) pal.push([0, 0, 0]);
+  return pal;
+}
+function quantisieren(d, pal) {
+  const f = Float32Array.from(d), idx = new Uint8Array(W * W);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    let best = 1e9, bi = 0;
+    for (let p = 0; p < pal.length; p++) {
+      const dr = f[i] - pal[p][0], dg = f[i + 1] - pal[p][1], db = f[i + 2] - pal[p][2];
+      const e = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+      if (e < best) { best = e; bi = p; }
+    }
+    idx[y * W + x] = bi;
+    for (let ch = 0; ch < 3; ch++) {
+      const fehler = (f[i + ch] - pal[bi][ch]) * 0.85;
+      const add = (dx, dy, w) => { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < W && yy < W) f[(yy * W + xx) * 4 + ch] += fehler * w; };
+      add(1, 0, 7 / 16); add(-1, 1, 3 / 16); add(0, 1, 5 / 16); add(1, 1, 1 / 16);
+    }
+  }
+  return idx;
+}
+const rgb565 = ([r, g, b]) => ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+const hex = (arr, n = 24) => { let s = ""; for (let i = 0; i < arr.length; i++) s += (i % n ? "" : "\n  ") + arr[i] + ","; return s; };
+
+// ---------- Schriften: 2 Bit Deckkraft je Pixel ----------
+const UMLAUTE = "äöüÄÖÜß";
+function schrift(name, font, zeichen) {
+  const c = document.createElement("canvas"); c.width = c.height = 200;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.font = font; g.textBaseline = "alphabetic";
+  const glyphen = [], bits = [];
+  let hoehe = 0;
+  for (const ch of zeichen) {
+    g.clearRect(0, 0, 200, 200); g.fillStyle = "#fff"; g.fillText(ch, 40, 140);
+    const d = g.getImageData(0, 0, 200, 200).data;
+    let x0 = 200, x1 = -1, y0 = 200, y1 = -1;
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) if (d[(y * 200 + x) * 4 + 3] > 40) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const adv = Math.round(g.measureText(ch).width);
+    if (x1 < 0) { glyphen.push([bits.length, 0, 0, 0, 0, adv]); continue; }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    hoehe = Math.max(hoehe, 140 - y0);
+    glyphen.push([bits.length, w, h, x0 - 40, y0 - 140, adv]);
+    let byte = 0, n = 0;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const a = d[(y * 200 + x) * 4 + 3], q = a < 40 ? 0 : a < 110 ? 1 : a < 190 ? 2 : 3;
+      byte |= q << (6 - 2 * n);
+      if (++n == 4) { bits.push(byte); byte = 0; n = 0; }
+    }
+    if (n) bits.push(byte);
+  }
+  let s = `const uint8_t ${name}_BITS[] PROGMEM = {${hex(bits, 32)}\n};\n`;
+  s += `const HdGlyph ${name}_G[] PROGMEM = {\n` + glyphen.map((q) => `  {${q.join(", ")}},`).join("\n") + "\n};\n";
+  s += `const HdFont ${name} = {${name}_BITS, ${name}_G, ${zeichen.codePointAt(0)}, ${[...zeichen].length}, ${hoehe}};\n`;
+  return s;
+}
+let ascii = ""; for (let i = 32; i < 127; i++) ascii += String.fromCharCode(i);
+
+async function los() {
+  await document.fonts.ready;
+  let out = "// Automatisch erzeugt von werkzeug/hd-bilder.html - nicht von Hand aendern.\n// Eigene Gemaelde (keine Spielgrafik), 224 Farben je Bild, 2-Bit-Schriften.\n\n";
+  out += "struct HdGlyph { uint32_t off; uint8_t w, h; int8_t dx, dy; uint8_t adv; };\n";
+  out += "struct HdFont { const uint8_t* bits; const HdGlyph* g; uint8_t erstes, anzahl, hoehe; };\n\n";
+  const vorschau = [];
+  for (const [name, bild] of [["HD_BLUTMOND", blutmond()], ["HD_GASSE", gasse()]]) {
+    const d = klein(bild), pal = medianCut(d, BILDFARBEN), idx = quantisieren(d, pal);
+    out += `const uint16_t ${name}_PAL[${BILDFARBEN}] PROGMEM = {${hex(pal.map(rgb565), 16)}\n};\n`;
+    out += `const uint8_t ${name}_PAL_RGB[${BILDFARBEN * 3}] PROGMEM = {${hex(pal.flat(), 30)}\n};\n`;
+    out += `const uint8_t ${name}_PIX[${W * W}] PROGMEM = {${hex(idx, 40)}\n};\n\n`;
+    const v = document.createElement("canvas"); v.width = v.height = W;
+    const vd = v.getContext("2d").createImageData(W, W);
+    for (let i = 0; i < W * W; i++) { const p = pal[idx[i]]; vd.data.set([p[0], p[1], p[2], 255], i * 4); }
+    v.getContext("2d").putImageData(vd, 0, 0);
+    vorschau.push(v.toDataURL());
+  }
+  // Schriften: Uhr (Garamond fett), Text (Garamond), Titel (Fraktur)
+  out += schrift("HD_UHR", "bold 74px Garamond", "0123456789:");
+  out += "// Text- und Titelschrift: ASCII 32..126, danach " + "ae oe ue Ae Oe Ue ss" + "\n";
+  out += schrift("HD_TEXT", "bold 21px Garamond", ascii + UMLAUTE);
+  out += schrift("HD_KLEIN", "15px Garamond", ascii + UMLAUTE);
+  out += schrift("HD_TITEL", "30px 'Old English Text MT'", ascii + UMLAUTE);
+  document.getElementById("out").textContent = out + "\n//VORSCHAU " + vorschau.join(" ") + "\n";
+  document.title = "fertig";
+}
+los();
+</script>

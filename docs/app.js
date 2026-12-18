@@ -33,6 +33,11 @@ const STATUS = [
   ["schlaeft", "Schlafe"],
 ];
 const STATUS_TEXT = { zockt: "zockt gerade", gleich: "ist gleich da", keine_zeit: "hat keine Zeit", schlaeft: "schläft" };
+// HD: gemalte Bilder, die Lampe stellt dann auch Uhr, Schrift und Ring auf den Stil um (ab Firmware 1.7.0)
+const HD_HINTERGRUENDE = [
+  ["hd_blutmond", "Blutmond (HD, Bloodborne-Stil)"],
+  ["hd_gasse", "Blutige Gasse (HD, Bloodborne-Stil)"],
+];
 const HINTERGRUENDE = [
   ["sterne", "Sternenhimmel"],
   ["stadt", "Stadt bei Nacht"],
@@ -423,6 +428,7 @@ function fernbedienungFuellen() {
   auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
   auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  auswahlKnoepfe($("#hgs-hd"), HD_HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   auswahlKnoepfe($("#uhr-chips"), UHREN, l.uhr || "gross", (w, t) => config(n, { uhr: w }, t));
   // Drehen gibt es erst ab Firmware 1.5.3; aeltere Lampen melden kein "drehen"
   $("#dreh-feld").hidden = l.drehen === undefined;

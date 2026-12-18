@@ -485,6 +485,7 @@ void punktAufHaken(float p, int& x, int& y) {  // p = 0..1 entlang V -> T
 
 void gesendetMalen(uint32_t t) {
   GFXcanvas8& c = *leinwand;
+  paletteModus(-1);
   verlaufSetzen(0, 30, 16, 0, 70, 40);
   himmel(c, 0, 240);
   uint8_t gruen = extra(0, 60, 230, 110), dunkel = extra(1, 10, 90, 40), mantel = extra(2, 62, 44, 34);
@@ -576,7 +577,8 @@ void gesendetMalen(uint32_t t) {
 void gesendetAnimieren() {
   if (!leinwandHolen()) return;
   fuellStart();
-  gesendetMalen(millis());
+  if (hdJetzt()) gesendetHdMalen(millis());  // HD-Stil, siehe hd.h
+  else gesendetMalen(millis());
   fuellStopp();
   leinwandZeigen();
 }

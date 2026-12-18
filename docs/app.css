@@ -126,6 +126,8 @@ output { color: var(--text); font-weight: 600; }
 .hgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr)); gap: .6rem; }
 .hg { padding: 0; display: grid; overflow: hidden; }
 .hg i { display: block; height: 3.6rem; }
+.hg[data-hg="hd_blutmond"] i { background: url(hd-blutmond.png) center 40%/cover; }
+.hg[data-hg="hd_gasse"] i { background: url(hd-gasse.png) center 60%/cover; }
 .hg span { padding: .4rem; font-size: .82rem; }
 .hg[data-hg="sterne"] i { background: radial-gradient(circle at 78% 30%, #fff5c8 0 9%, transparent 10%), radial-gradient(#fff 1px, transparent 1.5px) 0 0/14px 11px, linear-gradient(#04041a, #28165a); }
 .hg[data-hg="stadt"] i { background: linear-gradient(transparent 55%, #10091f 55%), linear-gradient(90deg, transparent 0 12%, #2d1a4b 12% 30%, transparent 30% 45%, #2d1a4b 45% 70%, transparent 70%) 0 60%/100% 60% no-repeat, linear-gradient(#120830, #96326e); }

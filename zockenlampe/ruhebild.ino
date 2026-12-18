@@ -6,15 +6,21 @@
 // Himmels, 248..255 = Sonderfarben der jeweiligen Szene.
 
 uint16_t PAL[256];
+bool hdAktiv = false;  // HD-Bild mit eigener Palette aktiv (siehe hd.h)
+int hdBildNr = -1;
+uint8_t fbHd(uint8_t r, uint8_t g, uint8_t b);
 GFXcanvas8* leinwand = nullptr;
 
 uint8_t FB(uint8_t r, uint8_t g, uint8_t b) {  // naechste Farbe im Wuerfel
+  if (hdAktiv) return fbHd(r, g, b);
   return 36 * ((r + 25) / 51) + 6 * ((g + 25) / 51) + (b + 25) / 51;
 }
 const uint8_t VERLAUF = 216;  // 32 Stufen
 const uint8_t EXTRA = 248;    // 8 Sonderfarben
 
 void paletteGrund() {
+  hdAktiv = false;
+  hdBildNr = -1;
   int i = 0;
   for (int r = 0; r < 6; r++)
     for (int g = 0; g < 6; g++)
@@ -133,13 +139,15 @@ void leinwandZeigen() {
 
 // ---------- Szenen ----------
 const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer",
-                        "jagdnacht", "ruinenfeuer", "drachenburg", "neonbucht"};
-const int SZENEN_ANZAHL = 10;
+                        "jagdnacht", "ruinenfeuer", "drachenburg", "neonbucht",
+                        "hd_blutmond", "hd_gasse"};  // ab Nr. 10: HD-Bilder
+const int SZENEN_ANZAHL = 12;
+const int PIXEL_SZENEN = 10;
 
 int szeneJetzt() {
   for (int i = 0; i < SZENEN_ANZAHL; i++) if (cfg.hg == SZENEN[i]) return i;
   struct tm t;
-  if (cfg.hg == "zufall" && getLocalTime(&t, 0)) return t.tm_yday % SZENEN_ANZAHL;
+  if (cfg.hg == "zufall" && getLocalTime(&t, 0)) return t.tm_yday % PIXEL_SZENEN;
   return 0;
 }
 
@@ -459,10 +467,22 @@ void szeneNeonbucht(GFXcanvas8& c, uint32_t t) {
   }
 }
 
+#include "hd.h"  // HD-Hintergruende im Bloodborne-Stil
+
+bool hdJetzt() { return szeneJetzt() >= PIXEL_SZENEN; }
+// -1 = Farbwuerfel fuer Pixel-Szenen und Animationen, sonst Palette des HD-Bildes
+void paletteModus(int nr) {
+  if (nr >= 0) hdPalette(nr);
+  else if (hdAktiv) paletteGrund();
+}
+
 #include "kampf.h"  // Kampfszenen und Gesendet-Bild
 
 void szeneMalen(GFXcanvas8& c, uint32_t t) {
+  if (!hdJetzt()) paletteModus(-1);
   switch (szeneJetzt()) {
+    case 10: hdSzeneBlutmond(c, t); break;
+    case 11: hdSzeneGasse(c, t); break;
     case 1: szeneStadt(c, t); break;
     case 2: szeneSonne(c, t); break;
     case 3: szeneAquarium(c, t); break;
@@ -538,9 +558,11 @@ void ruheMalen(uint32_t t) {
   String n = toLcd(cfg.partner);
   int w = n.length() * 12 - 2 + 16;
   int x = max(2, (240 - w) / 2);
-  c.fillRect(x + 1, 12, 10, 10, FB(0, 0, 0));
-  c.fillRect(x, 11, 10, 10, partnerOnline ? FB(102, 255, 102) : FB(102, 102, 102));
-  schrift(c, n, 10, 2, partnerOnline ? FB(255, 255, 255) : FB(204, 204, 204), x + 16);
+  if (!hdAktiv) {
+    c.fillRect(x + 1, 12, 10, 10, FB(0, 0, 0));
+    c.fillRect(x, 11, 10, 10, partnerOnline ? FB(102, 255, 102) : FB(102, 102, 102));
+    schrift(c, n, 10, 2, partnerOnline ? FB(255, 255, 255) : FB(204, 204, 204), x + 16);
+  }
   String zeile2 = partnerOnline ? statusText(partnerStatus) : "";
   uint8_t f2 = statusFarbe(partnerStatus);
   if (partnerSpiel.length()) {  // laut Discord (z. B. PS5)
@@ -560,6 +582,7 @@ void ruheMalen(uint32_t t) {
     zeile2 = b;
     f2 = FB(204, 204, 204);
   }
+  if (hdAktiv) { hdRuheText(c, t, n, zeile2, f2); return; }  // eigene Uhr und Schrift im HD-Stil
   if (zeile2.length()) schrift(c, zeile2, 30, 1, f2, -1);
 
   // Uhr und Datum (Stil: gross, klein, analog)
@@ -637,6 +660,8 @@ void ringRuhe(uint32_t t) {
   }
   float k = cfg.ringHell / 255.0f;
   uint8_t r = (cfg.ringFarbe >> 16) & 0xFF, g = (cfg.ringFarbe >> 8) & 0xFF, b = cfg.ringFarbe & 0xFF;
+  bool hd = hdJetzt();
+  if (hd) { r = 200; g = 0; b = 12; }  // HD-Stil: Blutrot
   if (cfg.ringEffekt == "regenbogen") {
     for (int i = 0; i < RING_LEDS; i++) {
       uint32_t f = ring.gamma32(ring.ColorHSV((t * 12 + i * 65536 / RING_LEDS) & 0xFFFF, 255, (uint8_t)(255 * k)));
@@ -645,7 +670,7 @@ void ringRuhe(uint32_t t) {
   } else {
     float m = 1;
     if (cfg.ringEffekt == "atmen") m = 0.12f + 0.88f * (sinf(t / 640.0f) + 1) / 2;
-    if (cfg.ringEffekt == "kerze") {
+    if (cfg.ringEffekt == "kerze" || (hd && cfg.ringEffekt == "an")) {
       float ziel = 0.55f + (esp_random() % 45) / 100.0f;
       kerze += (ziel - kerze) * 0.35f;
       m = kerze;

@@ -1,7 +1,7 @@
 // Service Worker: App startet auch ohne Netz und laesst sich installieren.
 // Erst aus dem Netz laden (damit Updates sofort ankommen), sonst aus dem Zwischenspeicher.
-const SPEICHER = "zockenlampe-v6";
-const DATEIEN = ["./", "index.html", "app.css", "app.js", "mqtt.min.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
+const SPEICHER = "zockenlampe-v7";
+const DATEIEN = ["./", "index.html", "app.css", "app.js", "mqtt.min.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "hd-blutmond.png", "hd-gasse.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SPEICHER).then((c) => c.addAll(DATEIEN)).then(() => self.skipWaiting()));
