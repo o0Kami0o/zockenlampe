@@ -148,6 +148,19 @@
         <label class="schalter"><input type="checkbox" id="ton_nacht"> Nachts stumm</label>
       </section>
 
+      <section aria-labelledby="h-wlan" id="wlan-feld" hidden>
+        <h2 id="h-wlan">WLAN</h2>
+        <p class="hinweis" id="wlan-jetzt"></p>
+        <p class="hinweis oben">Gespeicherte WLANs. Die Lampe verbindet sich automatisch mit dem stärksten davon.</p>
+        <ul class="wlan-liste" id="wlan-liste"></ul>
+        <form class="formular" id="wlan-form" autocomplete="off">
+          <label>WLAN-Name <input id="wlan-ssid" maxlength="32" required autocapitalize="off" spellcheck="false"></label>
+          <label>Passwort <input id="wlan-pass" type="password" maxlength="64" autocomplete="off"></label>
+          <button type="submit" class="klein">WLAN speichern</button>
+        </form>
+        <p class="hinweis">Das Passwort geht nur an die Lampe und wird in der App nicht gespeichert.</p>
+      </section>
+
       <section aria-labelledby="h-aktionen">
         <h2 id="h-aktionen">Aktionen</h2>
         <div class="reihe">

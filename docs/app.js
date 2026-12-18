@@ -40,10 +40,10 @@ const HINTERGRUENDE = [
   ["aquarium", "Aquarium"],
   ["regen", "Gewitter"],
   ["feuer", "Lagerfeuer"],
-  ["jagdnacht", "Gotische Nacht"],
-  ["ruinenfeuer", "Ruinenfeuer"],
-  ["drachenburg", "Drachenburg"],
-  ["neonbucht", "Neonbucht"],
+  ["jagdnacht", "Die Jagd (Bloodborne-Stil)"],
+  ["ruinenfeuer", "Leuchtfeuer (Dark-Souls-Stil)"],
+  ["drachenburg", "Drachenburg (Souls-Stil)"],
+  ["neonbucht", "Neonbucht (GTA-Stil)"],
   ["zufall", "Jeden Tag anders"],
 ];
 const UHREN = [
@@ -377,8 +377,49 @@ function auswahlKnoepfe(box, liste, aktuell, beiWahl, mitBild = false) {
 }
 
 const hexFarbe = (v) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "#ff8c28");
+// Gespeicherte WLANs der Lampe (ab Firmware 1.6.0). Namen kommen von der Lampe, Passwoerter nie.
+function wlanZeigen(n, l) {
+  $("#wlan-feld").hidden = !Array.isArray(l.wlans);
+  if (!Array.isArray(l.wlans)) return;
+  $("#wlan-jetzt").textContent = l.wlan ? `Verbunden mit „${l.wlan}“ (${l.rssi ?? "?"} dBm)` : "Gerade mit keinem WLAN verbunden";
+  const liste = $("#wlan-liste");
+  liste.textContent = "";
+  if (!l.wlans.length) {
+    const li = document.createElement("li");
+    li.textContent = "Noch keine gespeichert";
+    liste.append(li);
+  }
+  for (const ssid of l.wlans) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = ssid + (ssid === l.wlan ? " (aktiv)" : "");
+    li.append(name);
+    if (ssid !== l.wlan) {
+      const wechseln = document.createElement("button");
+      wechseln.type = "button";
+      wechseln.className = "klein";
+      wechseln.textContent = "Verbinden";
+      wechseln.addEventListener("click", () => {
+        if (befehl(n, { wlan_wechseln: ssid })) toast(`Wechsle zu „${ssid}“, Lampe ist kurz offline`);
+      });
+      li.append(wechseln);
+    }
+    const weg = document.createElement("button");
+    weg.type = "button";
+    weg.className = "klein";
+    weg.textContent = "Entfernen";
+    weg.addEventListener("click", () => {
+      if (!confirm(`WLAN „${ssid}“ auf der Lampe vergessen?`)) return;
+      if (befehl(n, { wlan_weg: ssid })) toast("WLAN entfernt");
+    });
+    li.append(weg);
+    liste.append(li);
+  }
+}
+
 function fernbedienungFuellen() {
   const n = ziel(), l = lampen[n];
+  wlanZeigen(n, l);
   auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
   auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
@@ -691,3 +732,13 @@ animsLaden();
 manifestLaden();
 verbinden();
 setInterval(partnerZeigen, 60e3);  // "zuletzt online heute ..." aktuell halten
+
+$("#wlan-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const ssid = $("#wlan-ssid").value.trim(), pass = $("#wlan-pass").value;
+  if (!ssid) return;
+  if (befehl(ziel(), { wlan_neu: { ssid, pass } })) {
+    toast(`WLAN „${ssid}“ gespeichert`);
+    e.target.reset();
+  }
+});

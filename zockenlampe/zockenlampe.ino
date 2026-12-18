@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.5.3"
+#define FW_VERSION "1.6.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -86,6 +86,11 @@ struct Config {
   String dcToken, dcUser;      // Discord-Bot-Token und Discord-ID des anderen (leer = aus), siehe DISCORD-BOT.md
 };
 Config cfg;
+// Gespeicherte WLANs (Details bei wlanMerken)
+const int WLAN_MAX = 8;
+struct Wlan { String ssid, pass; };
+Wlan wlans[WLAN_MAX];
+int wlanAnzahl = 0;
 Preferences prefs;
 
 void cfgLaden(const char* ns, Config& c) {
@@ -162,6 +167,8 @@ bool sysFlag(const char* key) { prefs.begin("sys", true); bool v = prefs.getBool
 void sysFlag(const char* key, bool v) { prefs.begin("sys", false); prefs.putBool(key, v); prefs.end(); }
 
 String mqttNutzer() { return cfg.user.length() ? cfg.user : "lampe" + String(cfg.nr); }
+
+void gesendetAnimieren();  // in kampf.h
 
 // ---------- Hardware ----------
 class LampST7789 : public Adafruit_ST7789 {
@@ -470,6 +477,9 @@ void statusSenden() {
   d["partner_zuletzt"] = partnerZuletzt;
   d["uhr"] = cfg.uhr;
   d["drehen"] = cfg.drehen;
+  d["wlan"] = WiFi.SSID();
+  JsonArray wl = d["wlans"].to<JsonArray>();
+  for (int i = 0; i < wlanAnzahl; i++) wl.add(wlans[i].ssid);
   d["schnell"] = cfg.schnell;
   d["dc"] = dcZustand;
   if (partnerSpiel.length()) d["partner_spiel"] = partnerSpiel;
@@ -483,8 +493,9 @@ void statusSenden() {
   d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
-  char buf[1300];
-  size_t n = serializeJson(d, buf);
+  char buf[1480];  // MQTT-Puffer ist 1536 (inkl. Thema); mit 8 WLAN-Namen wird der Status ~1,3 KB
+  size_t n = serializeJson(d, buf, sizeof(buf));
+  if (n >= sizeof(buf) - 1) logf("Status zu gross (%u Bytes)\n", (unsigned)measureJson(d));
   mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
 }
 
@@ -496,7 +507,8 @@ void sende(const char* typ, const char* text = nullptr, const char* anim = nullp
   if (anim) d["name"] = anim;
   if (terminZeit && *terminZeit) d["termin"] = terminZeit;
   char buf[256];
-  size_t n = serializeJson(d, buf);
+  size_t n = serializeJson(d, buf, sizeof(buf));
+  if (n >= sizeof(buf) - 1) logf("Status zu gross (%u Bytes)\n", (unsigned)measureJson(d));
   bool ok = mqtt.publish(tPartnerIn.c_str(), (const uint8_t*)buf, n, false);
   if (ok) {
     statTx++;
@@ -919,6 +931,14 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["config"].is<JsonObject>()) configEmpfangen(d["config"].as<JsonObject>());
   else if (d["neustart"] | false) ESP.restart();
   else if (d["ping"] | false) statusSenden();
+  else if (d["wlan_neu"].is<JsonObject>()) {
+    String ssid = d["wlan_neu"]["ssid"] | "", pass = d["wlan_neu"]["pass"] | "";
+    ssid.trim();
+    if (!wlanMerken(ssid, pass)) logf("WLAN nicht gespeichert (leer, zu lang oder unveraendert)\n");
+    statusSenden();
+  }
+  else if (d["wlan_weg"].is<const char*>()) { wlanVergessen(d["wlan_weg"].as<const char*>()); statusSenden(); }
+  else if (d["wlan_wechseln"].is<const char*>()) wlanWechseln(d["wlan_wechseln"].as<const char*>());
   else if (d["termin_loeschen"] | false) terminSetzen(0);
   else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
   else if (d["test_nachricht"] | false) benachrichtigen("Test von der Zocken-Lampe " + cfg.name);
@@ -1101,8 +1121,91 @@ bool manifestPruefenJetzt(bool installieren) {
   return true;
 }
 
+// ---------- Gespeicherte WLANs ----------
+// Jedes WLAN, mit dem die Lampe einmal verbunden war oder das per App kam, wird gemerkt (max. 8,
+// das zuletzt benutzte vorne). Beim Start und bei laengerem WLAN-Ausfall verbindet sie sich mit dem
+// staerksten bekannten WLAN in Reichweite. Passwoerter verlassen die Lampe nie (Status nur mit Namen).
+
+void wlansLaden() {
+  prefs.begin("wlans", true);
+  wlanAnzahl = min((int)prefs.getUChar("n", 0), WLAN_MAX);
+  for (int i = 0; i < wlanAnzahl; i++) {
+    wlans[i].ssid = prefs.getString(("s" + String(i)).c_str(), "");
+    wlans[i].pass = prefs.getString(("p" + String(i)).c_str(), "");
+  }
+  prefs.end();
+}
+void wlansSpeichern() {
+  prefs.begin("wlans", false);
+  prefs.clear();
+  prefs.putUChar("n", wlanAnzahl);
+  for (int i = 0; i < wlanAnzahl; i++) {
+    prefs.putString(("s" + String(i)).c_str(), wlans[i].ssid);
+    prefs.putString(("p" + String(i)).c_str(), wlans[i].pass);
+  }
+  prefs.end();
+}
+// Neu oder mit neuem Passwort: vorne einsortieren. Ist die Liste voll, faellt das aelteste raus.
+bool wlanMerken(const String& ssid, const String& pass) {
+  if (!ssid.length() || ssid.length() > 32 || pass.length() > 64) return false;
+  int i = 0;
+  while (i < wlanAnzahl && wlans[i].ssid != ssid) i++;
+  if (i < wlanAnzahl && wlans[i].pass == pass) return false;  // schon bekannt, nichts zu schreiben
+  if (i == wlanAnzahl) {
+    if (wlanAnzahl < WLAN_MAX) wlanAnzahl++;
+    i = wlanAnzahl - 1;
+  }
+  for (int j = i; j > 0; j--) wlans[j] = wlans[j - 1];
+  wlans[0].ssid = ssid;
+  wlans[0].pass = pass;
+  wlansSpeichern();
+  logf("WLAN gemerkt: %s (%d gespeichert)\n", ssid.c_str(), wlanAnzahl);
+  return true;
+}
+bool wlanVergessen(const String& ssid) {
+  int i = 0;
+  while (i < wlanAnzahl && wlans[i].ssid != ssid) i++;
+  if (i == wlanAnzahl) return false;
+  for (int j = i; j < wlanAnzahl - 1; j++) wlans[j] = wlans[j + 1];
+  wlanAnzahl--;
+  wlansSpeichern();
+  logf("WLAN vergessen: %s\n", ssid.c_str());
+  return true;
+}
+// Staerkstes bekanntes WLAN in Reichweite verbinden (oder nur das genannte). Dauert hoechstens ~20 s.
+bool wlanBekanntVerbinden(const char* nur = nullptr) {
+  if (!wlanAnzahl) return false;
+  WiFi.mode(WIFI_STA);
+  int n = WiFi.scanNetworks();
+  int beste = -1, besteRssi = -1000;
+  for (int k = 0; k < n; k++)
+    for (int i = 0; i < wlanAnzahl; i++)
+      if (WiFi.SSID(k) == wlans[i].ssid && (!nur || wlans[i].ssid == nur) && WiFi.RSSI(k) > besteRssi) {
+        beste = i;
+        besteRssi = WiFi.RSSI(k);
+      }
+  WiFi.scanDelete();
+  if (beste < 0) { logf("Kein bekanntes WLAN in Reichweite\n"); return false; }
+  logf("Verbinde mit %s (%d dBm)\n", wlans[beste].ssid.c_str(), besteRssi);
+  WiFi.disconnect();
+  WiFi.begin(wlans[beste].ssid.c_str(), wlans[beste].pass.c_str());
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { esp_task_wdt_reset(); delay(100); }
+  return WiFi.status() == WL_CONNECTED;
+}
+// Per App auf ein bestimmtes gespeichertes WLAN wechseln; klappt es nicht, zurueck zum alten.
+void wlanWechseln(const String& ssid) {
+  String alt = WiFi.SSID();
+  logf("WLAN-Wechsel zu %s\n", ssid.c_str());
+  mqtt.disconnect();
+  if (wlanBekanntVerbinden(ssid.c_str())) return;
+  logf("Wechsel fehlgeschlagen, zurueck zu %s\n", alt.c_str());
+  if (!wlanBekanntVerbinden(alt.c_str())) wlanBekanntVerbinden();
+}
+
 // ---------- WLAN + Einstellungen per Handy ----------
 void wlanEinrichten(bool erzwingen) {
+  if (!erzwingen && wlanBekanntVerbinden()) return;  // ein gespeichertes WLAN ist da
   WiFiManager wm;
   wm.setTitle("Zocken-Lampe");
   wm.setConnectTimeout(20);
@@ -1209,7 +1312,9 @@ void setup() {
   if (!neuEinrichten) delay(800);
 
   textMitte("WLAN...", 135, 2, ST77XX_YELLOW);
+  wlansLaden();
   wlanEinrichten(neuEinrichten);
+  wlanMerken(WiFi.SSID(), WiFi.psk());  // auch das per Handy eingegebene WLAN merken
   WiFi.setAutoReconnect(true);
   // Ohne Stromsparmodus zieht das WLAN gleichmaessig Strom statt in Stoessen;
   // die Stoesse lassen sonst die 3,3-V-Leitung und damit das Display-Licht flackern.
@@ -1246,6 +1351,17 @@ void loop() {
   static bool warVerbunden = true;
   static uint32_t getrenntSeit = 0;
   esp_task_wdt_reset();
+
+  // WLAN weg (z. B. Lampe woanders hingetragen): nach 1 Min alle 2 Min die gespeicherten WLANs probieren
+  static uint32_t wlanWegSeit = 0, wlanVersuch = 0;
+  if (WiFi.status() == WL_CONNECTED) wlanWegSeit = 0;
+  else {
+    if (!wlanWegSeit) wlanWegSeit = millis();
+    if (millis() - wlanWegSeit > 60000 && millis() - wlanVersuch > 120000) {
+      wlanVersuch = millis();
+      if (wlanBekanntVerbinden()) logf("WLAN wieder da: %s\n", WiFi.SSID().c_str());
+    }
+  }
 
   if (!mqtt.connected()) {
     if (warVerbunden && modus == RUHE) bildRuhe();
@@ -1341,7 +1457,8 @@ void loop() {
         melodie(TON_GESENDET, 2);
         setzeModus(WARTEN);
         ringSetzen(ring.Color(0, 255, 0), false);
-        bildNachricht(0x0200, "Gesendet!", "", "Warte auf Antwort...   kurz druecken = abbrechen");
+        if (leinwandHolen()) gesendetAnimieren();  // Jaeger turnt am Haken, siehe kampf.h
+        else bildNachricht(0x0200, "Gesendet!", "", "Warte auf Antwort...   kurz druecken = abbrechen");
       }
       break;
     case WARTEN:
@@ -1363,6 +1480,7 @@ void loop() {
   ringAktualisieren();
   dcSchleife();
   if (modus == RUHE) ruheAnimieren();
+  else if (modus == WARTEN) gesendetAnimieren();
   static uint32_t letzteHelligkeit = 0;
   if (millis() - letzteHelligkeit > 10000) {  // Uebergang Tag/Nacht
     letzteHelligkeit = millis();
