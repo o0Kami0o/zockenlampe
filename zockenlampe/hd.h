@@ -53,12 +53,12 @@ uint8_t mischen(uint8_t bg, uint8_t fg, int a) {  // a = 1 oder 2 (von 3)
 struct HdBild { const uint16_t* pal; const uint8_t* rgb; const uint8_t* pix; };
 const HdBild HD_BILDER[] = {{HD_BLUTMOND_PAL, HD_BLUTMOND_PAL_RGB, HD_BLUTMOND_PIX}, {HD_GASSE_PAL, HD_GASSE_PAL_RGB, HD_GASSE_PIX}};
 
-void hdPalette(int nr) {
+// Palette aus 224 RGB-Farben (Bild oder Video) + festen Farben laden; nr merkt, was geladen ist
+void hdPaletteLaden(const uint8_t* rgb, int nr) {
   if (hdBildNr == nr) return;
-  const HdBild& b = HD_BILDER[nr];
   for (int i = 0; i < 224; i++) {
-    PAL[i] = b.pal[i];
-    for (int k = 0; k < 3; k++) palRGB[i][k] = b.rgb[i * 3 + k];
+    PAL[i] = RGB(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+    for (int k = 0; k < 3; k++) palRGB[i][k] = rgb[i * 3 + k];
   }
   for (int i = 0; i < 32; i++) {
     PAL[224 + i] = RGB(RESERVIERT[i][0], RESERVIERT[i][1], RESERVIERT[i][2]);
@@ -74,6 +74,7 @@ void hdPalette(int nr) {
   hdBildNr = nr;
   hdAktiv = true;
 }
+void hdPalette(int nr) { hdPaletteLaden(HD_BILDER[nr].rgb, nr); }
 
 // ---------- Zeichenhilfen ----------
 inline void px(GFXcanvas8& c, int x, int y, uint8_t f) {

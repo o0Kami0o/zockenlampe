@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.7.0"
+#define FW_VERSION "1.8.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -172,6 +172,10 @@ void sysFlag(const char* key, bool v) { prefs.begin("sys", false); prefs.putBool
 String mqttNutzer() { return cfg.user.length() ? cfg.user : "lampe" + String(cfg.nr); }
 
 void gesendetAnimieren();  // in kampf.h
+void videoTeil(const uint8_t* p, unsigned len);  // in video.h
+void videoBefehl(JsonDocument& d);
+bool fsStart();
+bool videoVorhanden();
 
 // ---------- Hardware ----------
 class LampST7789 : public Adafruit_ST7789 {
@@ -185,7 +189,7 @@ WiFiClientSecure netTls;
 WiFiClient netPlain;
 PubSubClient mqtt;
 
-String tIn, tCmd, tStatus, tPartnerIn, tPartnerStatus, tLog;
+String tIn, tCmd, tStatus, tPartnerIn, tPartnerStatus, tLog, tVideo;
 
 // Ausgabe ueber USB und, wenn per Befehl {"log":true} eingeschaltet, ueber MQTT (T/lampeX/log).
 // So kann man die Lampe auch ohne Kabel beobachten.
@@ -439,6 +443,7 @@ void themenSetzen() {
   tCmd = b + cfg.nr + "/cmd";
   tStatus = b + cfg.nr + "/status";
   tLog = b + cfg.nr + "/log";
+  tVideo = b + cfg.nr + "/video";
   tPartnerIn = b + cfg.pnr + "/in";
   tPartnerStatus = b + cfg.pnr + "/status";
 }
@@ -481,6 +486,7 @@ void statusSenden() {
   d["uhr"] = cfg.uhr;
   d["drehen"] = cfg.drehen;
   d["wlan"] = WiFi.SSID();
+  d["video"] = videoVorhanden();
   JsonArray wl = d["wlans"].to<JsonArray>();
   for (int i = 0; i < wlanAnzahl; i++) wl.add(wlans[i].ssid);
   d["schnell"] = cfg.schnell;
@@ -946,10 +952,12 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["termin_loeschen"] | false) terminSetzen(0);
   else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
   else if (d["test_nachricht"] | false) benachrichtigen("Test von der Zocken-Lampe " + cfg.name);
+  else if (d["video_start"].is<JsonObject>() || d["video_ende"].is<bool>() || d["video_weg"].is<bool>()) videoBefehl(d);
   else if (d["log"].is<bool>()) { fernLog = d["log"]; logf("Fern-Log %s, v%s\n", fernLog ? "an" : "aus", FW_VERSION); }
 }
 
 void mqttEmpfang(char* topicPuffer, byte* payload, unsigned int len) {
+  if (tVideo == topicPuffer) { videoTeil(payload, len); return; }  // Video-Stueck, kein JSON
   // Thema und Inhalt liegen im Puffer der MQTT-Bibliothek, den jedes publish() (z. B. das
   // Fern-Log) ueberschreibt. Deshalb zuerst kopieren: String-Kopie fuer das Thema,
   // const char* sorgt dafuer, dass ArduinoJson die Texte ebenfalls kopiert.
@@ -986,6 +994,7 @@ bool mqttVerbinden() {
   }
   mqtt.subscribe(tIn.c_str(), 1);
   mqtt.subscribe(tCmd.c_str(), 1);
+  mqtt.subscribe(tVideo.c_str(), 0);
   mqtt.subscribe(tPartnerStatus.c_str(), 1);
   statusSenden();
   logf("MQTT verbunden\n");
@@ -1292,6 +1301,14 @@ void setup() {
   tft.cp437(true);
 
   cfgLaden("cfg", cfg);
+  { // Absturz-Schutz: nach einem Absturz mit HD-Hintergrund erst einmal die Pixel-Jagd zeigen (nur bis zum Neustart)
+    esp_reset_reason_t g = esp_reset_reason();
+    if ((g == ESP_RST_PANIC || g == ESP_RST_TASK_WDT || g == ESP_RST_INT_WDT || g == ESP_RST_WDT) && cfg.hg.startsWith("hd_")) {
+      Serial.println("Absturz mit HD-Hintergrund, nehme jagdnacht");
+      cfg.hg = "jagdnacht";
+    }
+  }
+  fsStart();  // Speicher fuer das eigene Video
   drehungAnwenden();
   probeServer = sysFlag("probe");
   prefs.begin("sys", false);

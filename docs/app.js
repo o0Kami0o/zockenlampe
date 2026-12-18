@@ -188,7 +188,7 @@ function verbinden() {
   });
   client.on("connect", () => {
     verbindungAnzeigen(`Verbunden als ${lampenName(ich())}`, "ok");
-    client.subscribe([`${THEMA}/+/status`, `${THEMA}/lampe1/in`, `${THEMA}/lampe2/in`, `${THEMA}/+/log`]);
+    client.subscribe([`${THEMA}/+/status`, `${THEMA}/lampe1/in`, `${THEMA}/lampe2/in`, `${THEMA}/+/log`, `${THEMA}/+/antwort`]);
   });
   client.on("reconnect", () => verbindungAnzeigen("Verbindung weg, versuche erneut ...", "fehler"));
   client.on("error", (e) => {
@@ -218,6 +218,7 @@ function nachrichtVerarbeiten(topic, buf, paket) {
   }
   let d;
   try { d = JSON.parse(buf.toString()); } catch { return; }
+  if (art === "antwort") { antwortErhalten(n, d); return; }
   if (art === "status" && lampen[n]) {
     lampen[n] = { ...lampen[n], ...d };
     if (!d.online) lampen[n].online = false;
@@ -428,6 +429,9 @@ function fernbedienungFuellen() {
   auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
   auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  $("#video-feld").hidden = l.video === undefined;
+  auswahlKnoepfe($("#hgs-video"), l.video ? [["video", "Mein Video"]] : [], l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  $("#video-weg").hidden = !l.video;
   auswahlKnoepfe($("#hgs-hd"), HD_HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   auswahlKnoepfe($("#uhr-chips"), UHREN, l.uhr || "gross", (w, t) => config(n, { uhr: w }, t));
   // Drehen gibt es erst ab Firmware 1.5.3; aeltere Lampen melden kein "drehen"
@@ -746,5 +750,208 @@ $("#wlan-form").addEventListener("submit", (e) => {
   if (befehl(ziel(), { wlan_neu: { ssid, pass } })) {
     toast(`WLAN „${ssid}“ gespeichert`);
     e.target.reset();
+  }
+});
+
+// ---------- Eigenes Video als Hintergrund (ab Firmware 1.8.0) ----------
+// Das Video wird hier im Browser verkleinert (quadratischer Ausschnitt), auf 224 Farben gebracht und
+// in Stuecken zu 1 KB an die Lampe geschickt. Die Lampe meldet fehlende Stuecke, die gehen dann nochmal raus.
+const VIDEO_FPS = 8, VIDEO_MAX = 352 * 1024, VIDEO_KOPF = 8 + 224 * 3, STUECK = 1024;
+const videoEl = document.createElement("video");
+videoEl.muted = true;
+videoEl.playsInline = true;
+videoEl.preload = "auto";
+let videoQuelle = null, videoDaten = null, videoLauf = 0, videoZeiger = null, videoSendet = false;
+const antwortWarter = [];
+
+function antwortErhalten(n, d) {
+  for (const w of antwortWarter.splice(0)) (w.n === n ? w.ok(d) : antwortWarter.push(w));
+}
+function warteAntwort(n, ms) {
+  return new Promise((ok) => {
+    const w = { n, ok };
+    antwortWarter.push(w);
+    setTimeout(() => { const i = antwortWarter.indexOf(w); if (i >= 0) { antwortWarter.splice(i, 1); ok(null); } }, ms);
+  });
+}
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+function videoText(t) { $("#video-text").textContent = t; }
+
+// 224 Farben fuer alle Bilder zusammen (Median-Schnitt)
+function farbenWaehlen(bilder) {
+  const px = [];
+  const schritt = Math.max(1, Math.floor((bilder.length * bilder[0].length) / 4 / 40000));
+  for (const b of bilder) for (let i = 0; i < b.length; i += 4 * schritt) px.push([b[i], b[i + 1], b[i + 2]]);
+  let kisten = [px];
+  while (kisten.length < 224) {
+    let best = -1, bi = 0, bk = 0;
+    kisten.forEach((k, i) => {
+      if (k.length < 2) return;
+      for (let ch = 0; ch < 3; ch++) {
+        let lo = 255, hi = 0;
+        for (const p of k) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; }
+        const wert = (hi - lo) * Math.sqrt(k.length);
+        if (wert > best) { best = wert; bi = i; bk = ch; }
+      }
+    });
+    if (best <= 0) break;
+    const k = kisten[bi].sort((a, b) => a[bk] - b[bk]);
+    kisten.splice(bi, 1, k.slice(0, k.length >> 1), k.slice(k.length >> 1));
+  }
+  const pal = kisten.map((k) => [0, 1, 2].map((ch) => Math.round(k.reduce((s, p) => s + p[ch], 0) / k.length)));
+  while (pal.length < 224) pal.push([0, 0, 0]);
+  return pal;
+}
+function naechsteFarbe(pal, cache, r, g, b) {
+  const key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+  let n = cache.get(key);
+  if (n !== undefined) return n;
+  let best = Infinity;
+  pal.forEach((p, i) => {
+    const e = (r - p[0]) ** 2 * 3 + (g - p[1]) ** 2 * 4 + (b - p[2]) ** 2 * 2;
+    if (e < best) { best = e; n = i; }
+  });
+  cache.set(key, n);
+  return n;
+}
+
+async function bildBei(zeit) {
+  const ziel = Math.min(zeit, Math.max(0, (videoEl.duration || 0) - 0.05));
+  if (Math.abs(videoEl.currentTime - ziel) < 0.001) return;
+  const fertig = new Promise((ok) => videoEl.addEventListener("seeked", ok, { once: true }));
+  videoEl.currentTime = ziel;
+  await Promise.race([fertig, pause(3000)]);
+}
+
+async function videoVorbereiten() {
+  const lauf = ++videoLauf;
+  clearInterval(videoZeiger);
+  videoDaten = null;
+  $("#video-senden").disabled = true;
+  const w = Number($("#video-qualitaet").value), ab = Number($("#video-start").value);
+  const platz = Math.min(255, Math.floor((VIDEO_MAX - VIDEO_KOPF) / (w * w)));
+  const anzahl = Math.max(1, Math.min(platz, Math.floor(((videoEl.duration || 0) - ab) * VIDEO_FPS) || 1));
+  const c = document.createElement("canvas");
+  c.width = c.height = w;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  const s = Math.min(videoEl.videoWidth, videoEl.videoHeight);
+  const sx = (videoEl.videoWidth - s) / 2, sy = (videoEl.videoHeight - s) / 2;
+  const bilder = [];
+  for (let i = 0; i < anzahl; i++) {
+    if (lauf !== videoLauf) return;
+    videoText(`Bilder holen: ${i + 1} von ${anzahl}`);
+    await bildBei(ab + i / VIDEO_FPS);
+    g.drawImage(videoEl, sx, sy, s, s, 0, 0, w, w);
+    bilder.push(g.getImageData(0, 0, w, w).data);
+  }
+  videoText("Farben wählen ...");
+  await pause(20);
+  const pal = farbenWaehlen(bilder), cache = new Map();
+  const datei = new Uint8Array(VIDEO_KOPF + anzahl * w * w);
+  datei.set([90, 86, w, w, anzahl, VIDEO_FPS, 0, 0]);  // "ZV"
+  datei.set(pal.flat(), 8);
+  bilder.forEach((b, k) => {
+    const o = VIDEO_KOPF + k * w * w;
+    for (let i = 0; i < w * w; i++) datei[o + i] = naechsteFarbe(pal, cache, b[i * 4], b[i * 4 + 1], b[i * 4 + 2]);
+  });
+  if (lauf !== videoLauf) return;
+  videoDaten = datei;
+  // Vorschau so, wie es die Lampe zeigt
+  const v = $("#video-vorschau"), vg = v.getContext("2d"), klein = g.createImageData(w, w);
+  let k = 0;
+  videoZeiger = setInterval(() => {
+    const o = VIDEO_KOPF + k * w * w;
+    for (let i = 0; i < w * w; i++) { const p = pal[datei[o + i]]; klein.data.set([p[0], p[1], p[2], 255], i * 4); }
+    g.putImageData(klein, 0, 0);
+    vg.imageSmoothingEnabled = false;
+    vg.drawImage(c, 0, 0, 240, 240);
+    k = (k + 1) % anzahl;
+  }, 1000 / VIDEO_FPS);
+  videoText(`${(anzahl / VIDEO_FPS).toFixed(1).replace(".", ",")} s Schleife, ${Math.round(datei.length / 1024)} KB`);
+  $("#video-senden").disabled = false;
+}
+
+async function videoHochladen() {
+  const n = ziel(), d = videoDaten;
+  if (!d || videoSendet) return;
+  if (!client?.connected) { videoText("Keine Verbindung zum Server."); return; }
+  videoSendet = true;
+  $("#video-senden").disabled = true;
+  const balken = $("#video-fortschritt");
+  balken.hidden = false;
+  balken.value = 0;
+  try {
+    befehl(n, { video_start: { groesse: d.length } });
+    const start = await warteAntwort(n, 10000);
+    if (!start || start.video !== "bereit") { videoText(start?.grund ? `Lampe: ${start.grund}` : "Die Lampe antwortet nicht (ist sie online und auf Version 1.8.0?)"); return; }
+    let offen = [...Array(Math.ceil(d.length / STUECK)).keys()];
+    const gesamt = offen.length;
+    for (let runde = 0; runde < 12 && offen.length; runde++) {
+      let i = 0;
+      for (const nr of offen) {
+        if (!$("#video-dialog").open) return;
+        const teil = d.subarray(nr * STUECK, (nr + 1) * STUECK), paket = new Uint8Array(4 + teil.length);
+        new DataView(paket.buffer).setUint32(0, nr * STUECK, true);
+        paket.set(teil, 4);
+        client.publish(`${THEMA}/lampe${n}/video`, paket, { qos: 0 });
+        if (runde === 0) balken.value = ++i / gesamt;
+        videoText(runde === 0 ? `Sende ... ${Math.round(balken.value * 100)} %` : `Sende fehlende Stücke nochmal (${offen.length})`);
+        await pause(45);
+      }
+      await pause(500);
+      befehl(n, { video_ende: true });
+      const r = await warteAntwort(n, 10000);
+      if (r?.video === "fertig") {
+        config(n, { hg: "video", video: true }, "Video läuft jetzt auf der Lampe");
+        $("#video-dialog").close();
+        return;
+      }
+      if (r?.video !== "fehlt") { videoText(r?.grund ? `Lampe: ${r.grund}` : "Keine Antwort von der Lampe."); return; }
+      offen = r.teile;
+    }
+    videoText("Es kamen zu viele Stücke nicht an. Bitte nochmal versuchen.");
+  } finally {
+    videoSendet = false;
+    $("#video-senden").disabled = !videoDaten;
+  }
+}
+
+$("#video-knopf").addEventListener("click", () => $("#video-datei").click());
+$("#video-datei").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  if (videoQuelle) URL.revokeObjectURL(videoQuelle);
+  videoQuelle = URL.createObjectURL(f);
+  $("#video-fortschritt").hidden = true;
+  $("#video-senden").disabled = true;
+  videoText("Video wird geladen ...");
+  $("#video-dialog").showModal();
+  const geladen = await new Promise((ok) => {
+    videoEl.onloadeddata = () => ok(true);
+    videoEl.onerror = () => ok(false);
+    videoEl.src = videoQuelle;
+    videoEl.load();
+  });
+  if (!geladen || !videoEl.videoWidth) { videoText("Dieses Video kann der Browser nicht öffnen."); return; }
+  const start = $("#video-start");
+  start.max = Math.max(0, (videoEl.duration || 0) - 0.5).toFixed(1);
+  start.value = 0;
+  $("#video-start-wert").textContent = "0,0 s";
+  videoVorbereiten();
+});
+$("#video-start").addEventListener("input", (e) => { $("#video-start-wert").textContent = `${Number(e.target.value).toFixed(1).replace(".", ",")} s`; });
+$("#video-start").addEventListener("change", videoVorbereiten);
+$("#video-qualitaet").addEventListener("change", videoVorbereiten);
+$("#video-senden").addEventListener("click", videoHochladen);
+$("#video-abbrechen").addEventListener("click", () => $("#video-dialog").close());
+$("#video-dialog").addEventListener("close", () => { videoLauf++; clearInterval(videoZeiger); });
+$("#video-weg").addEventListener("click", () => {
+  if (!confirm("Das Video auf der Lampe löschen?")) return;
+  const n = ziel();
+  if (befehl(n, { video_weg: true })) {
+    if (lampen[n].hg === "video") config(n, { hg: "sterne" });
+    toast("Video gelöscht");
   }
 });

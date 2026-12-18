@@ -140,8 +140,8 @@ void leinwandZeigen() {
 // ---------- Szenen ----------
 const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer",
                         "jagdnacht", "ruinenfeuer", "drachenburg", "neonbucht",
-                        "hd_blutmond", "hd_gasse"};  // ab Nr. 10: HD-Bilder
-const int SZENEN_ANZAHL = 12;
+                        "hd_blutmond", "hd_gasse", "video"};  // ab Nr. 10: HD-Bilder, 12: eigenes Video
+const int SZENEN_ANZAHL = 13;
 const int PIXEL_SZENEN = 10;
 
 int szeneJetzt() {
@@ -468,8 +468,12 @@ void szeneNeonbucht(GFXcanvas8& c, uint32_t t) {
 }
 
 #include "hd.h"  // HD-Hintergruende im Bloodborne-Stil
+#include "video.h"  // eigenes Video als Hintergrund
 
-bool hdJetzt() { return szeneJetzt() >= PIXEL_SZENEN; }
+bool hdJetzt() {
+  int s = szeneJetzt();
+  return s == 10 || s == 11 || (s == 12 && videoOk);
+}
 // -1 = Farbwuerfel fuer Pixel-Szenen und Animationen, sonst Palette des HD-Bildes
 void paletteModus(int nr) {
   if (nr >= 0) hdPalette(nr);
@@ -483,6 +487,9 @@ void szeneMalen(GFXcanvas8& c, uint32_t t) {
   switch (szeneJetzt()) {
     case 10: hdSzeneBlutmond(c, t); break;
     case 11: hdSzeneGasse(c, t); break;
+    case 12:
+      if (!videoMalen(c, t)) { paletteModus(-1); szeneSterne(c, t); }  // noch kein Video da
+      break;
     case 1: szeneStadt(c, t); break;
     case 2: szeneSonne(c, t); break;
     case 3: szeneAquarium(c, t); break;
@@ -660,7 +667,8 @@ void ringRuhe(uint32_t t) {
   }
   float k = cfg.ringHell / 255.0f;
   uint8_t r = (cfg.ringFarbe >> 16) & 0xFF, g = (cfg.ringFarbe >> 8) & 0xFF, b = cfg.ringFarbe & 0xFF;
-  bool hd = hdJetzt();
+  int sz = szeneJetzt();
+  bool hd = sz == 10 || sz == 11;
   if (hd) { r = 200; g = 0; b = 12; }  // HD-Stil: Blutrot
   if (cfg.ringEffekt == "regenbogen") {
     for (int i = 0; i < RING_LEDS; i++) {

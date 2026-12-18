@@ -191,3 +191,7 @@ dialog h1 { font-size: 1.1rem; margin-bottom: 1rem; }
 .wlan-liste { list-style: none; padding: 0; margin: .4rem 0 .8rem; display: grid; gap: .4rem; }
 .wlan-liste li { display: flex; align-items: center; gap: .5rem; }
 .wlan-liste li span { flex: 1; overflow-wrap: anywhere; }
+
+#video-vorschau { display: block; width: min(240px, 100%); aspect-ratio: 1; margin: 0 auto .8rem; border-radius: 8px; background: #000; image-rendering: pixelated; }
+#video-fortschritt { width: 100%; }
+.hg[data-hg="video"] i { background: radial-gradient(circle, #fff 0 12%, transparent 13%), linear-gradient(135deg, #2a0a10, #6a1020); }

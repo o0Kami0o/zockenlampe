@@ -98,6 +98,15 @@
         <div class="hgs" id="hgs" role="radiogroup" aria-labelledby="h-hg h-hg-pixel"></div>
         <p class="hinweis oben" id="h-hg-hd">HD im Bloodborne-Stil: gemalt, mit passender Uhr, Schrift und blutrotem Ring</p>
         <div class="hgs" id="hgs-hd" role="radiogroup" aria-labelledby="h-hg h-hg-hd"></div>
+        <div id="video-feld" hidden>
+          <p class="hinweis oben" id="h-hg-video">Eigenes Video (kurze Schleife, ohne Ton)</p>
+          <div class="hgs" id="hgs-video" role="radiogroup" aria-labelledby="h-hg h-hg-video"></div>
+          <div class="reihe">
+            <button type="button" class="klein" id="video-knopf">Video hochladen</button>
+            <button type="button" class="klein" id="video-weg" hidden>Video löschen</button>
+          </div>
+          <input type="file" id="video-datei" accept="video/*" hidden>
+        </div>
       </section>
 
       <section aria-labelledby="h-display">
@@ -259,6 +268,29 @@
 </main>
 
 <div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="video-dialog" aria-labelledby="video-titel">
+  <h1 id="video-titel">Video als Hintergrund</h1>
+  <canvas id="video-vorschau" width="240" height="240" aria-label="Vorschau, so wie es die Lampe zeigt"></canvas>
+  <div class="formular">
+    <label>Ab Sekunde <output id="video-start-wert">0,0 s</output>
+      <input type="range" id="video-start" min="0" max="0" step="0.1" value="0">
+    </label>
+    <label>Qualität
+      <select id="video-qualitaet">
+        <option value="120">Schärfer (ca. 3 s)</option>
+        <option value="96" selected>Mittel (ca. 4,5 s)</option>
+        <option value="80">Länger (ca. 7 s)</option>
+      </select>
+    </label>
+  </div>
+  <progress id="video-fortschritt" max="1" value="0" hidden></progress>
+  <p class="hinweis" id="video-text" aria-live="polite"></p>
+  <div class="reihe">
+    <button type="button" class="klein" id="video-abbrechen">Schließen</button>
+    <button type="button" id="video-senden" disabled>An die Lampe senden</button>
+  </div>
+</dialog>
 
 <dialog id="zugang" closedby="none" aria-labelledby="zugang-titel">
   <h1 id="zugang-titel">Mit deiner Lampe verbinden</h1>
