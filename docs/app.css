@@ -195,3 +195,12 @@ dialog h1 { font-size: 1.1rem; margin-bottom: 1rem; }
 #video-vorschau { display: block; width: min(240px, 100%); aspect-ratio: 1; margin: 0 auto .8rem; border-radius: 8px; background: #000; image-rendering: pixelated; }
 #video-fortschritt { width: 100%; }
 .hg[data-hg="video"] i { background: radial-gradient(circle, #fff 0 12%, transparent 13%), linear-gradient(135deg, #2a0a10, #6a1020); }
+
+.wecker-liste { list-style: none; padding: 0; margin: .4rem 0 .8rem; display: grid; gap: .8rem; }
+.wecker-liste li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.wecker-liste input[type=time] { font-size: 1.3rem; }
+.tage { display: flex; gap: .25rem; flex-basis: 100%; }
+.tage button { flex: 1; padding: .35rem 0; font-size: .8rem; min-width: 0; }
+.tage button[aria-pressed="false"] { opacity: .45; }
+.wecker-handy ol { padding-left: 1.2rem; display: grid; gap: .4rem; font-size: .9rem; }
+.wecker-handy code { overflow-wrap: anywhere; }

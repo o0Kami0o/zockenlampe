@@ -40,7 +40,22 @@ void lutBauen(uint8_t* lut, int r, int g, int b, int anteil, int helligkeit = 25
 // Kleiner Speicher fuer Kantenglaettung der Schrift: Hintergrund + Schriftfarbe + Deckkraft -> Farbe
 uint32_t mischSchluessel[512];
 uint8_t mischWert[512];
+void palFarbe(uint8_t i, int& r, int& g, int& b) {  // Farbe eines Index aus der aktuellen Palette
+  uint16_t p = PAL[i];
+  r = (p >> 11) * 255 / 31; g = ((p >> 5) & 63) * 255 / 63; b = (p & 31) * 255 / 31;
+}
+uint8_t dunkler(uint8_t i) {
+  if (hdAktiv) return lutDunkel[i];
+  int r, g, b;
+  palFarbe(i, r, g, b);
+  return FB(r * 2 / 5, g * 2 / 5, b * 2 / 5);
+}
 uint8_t mischen(uint8_t bg, uint8_t fg, int a) {  // a = 1 oder 2 (von 3)
+  if (!hdAktiv) {
+    int r1, g1, b1, r2, g2, b2;
+    palFarbe(bg, r1, g1, b1); palFarbe(fg, r2, g2, b2);
+    return FB((r1 * (3 - a) + r2 * a) / 3, (g1 * (3 - a) + g2 * a) / 3, (b1 * (3 - a) + b2 * a) / 3);
+  }
   uint32_t k = bg | (fg << 8) | (a << 16), h = (bg * 7 + fg * 13 + a * 101) & 511;
   if (mischSchluessel[h] == k + 1) return mischWert[h];
   uint8_t w = naechste((palRGB[bg][0] * (3 - a) + palRGB[fg][0] * a) / 3, (palRGB[bg][1] * (3 - a) + palRGB[fg][1] * a) / 3,
@@ -123,7 +138,11 @@ void hdText(GFXcanvas8& c, const HdFont& f, const char* s, int x, int basis, uin
           if (!a) continue;
           int X = cx + g.dx + xx, Y = basis + g.dy + y;
           if (durchgang == 0) {
-            if (a >= 2) { lutPx(c, X + schatten, Y + schatten, lutDunkel); lutPx(c, X + schatten / 2, Y + schatten, lutDunkel); }
+            if (a >= 2)
+              for (int k = 0; k < 2; k++) {
+                int sx = X + (k ? schatten / 2 : schatten), sy = Y + schatten;
+                if ((unsigned)sx < 240 && (unsigned)sy < 240) { uint8_t* q = c.getBuffer() + sy * 240 + sx; *q = dunkler(*q); }
+              }
           } else if ((unsigned)X < 240 && (unsigned)Y < 240) {
             uint8_t* q = c.getBuffer() + Y * 240 + X;
             *q = a == 3 ? farbe : mischen(*q, farbe, a);
@@ -386,6 +405,24 @@ void hdSzeneGasse(GFXcanvas8& c, uint32_t t) {
 
 bool hdJetzt();  // in ruhebild.ino
 
+// Schrift der grossen Uhr (Einstellung uhr_schrift); "pixel" = alte Pixelschrift, im HD-Stil dann Antiqua
+const HdFont* uhrSchrift() {
+  if (cfg.uhrSchrift == "fraktur") return &HD_UHR_FRAKTUR;
+  if (cfg.uhrSchrift == "modern") return &HD_UHR_MODERN;
+  if (cfg.uhrSchrift == "elegant") return &HD_UHR_ELEGANT;
+  if (cfg.uhrSchrift == "antiqua" || hdAktiv) return &HD_UHR;
+  return nullptr;
+}
+// Grosse Uhr mittig, Doppelpunkt blinkt (Luecke gleicher Breite). Gibt die Breite zurueck.
+int hdUhr(GFXcanvas8& c, const HdFont& f, const char* uhr, bool blink, uint8_t farbe, int basis) {
+  int uw = hdBreite(f, uhr), ux = (240 - uw) / 2;
+  if (!blink) { hdText(c, f, uhr, ux, basis, farbe, 3); return uw; }
+  char a[3] = {uhr[0], uhr[1], 0};
+  hdText(c, f, a, ux, basis, farbe, 3);
+  hdText(c, f, uhr + 3, ux + hdBreite(f, a) + hdBreite(f, ":"), basis, farbe, 3);
+  return uw;
+}
+
 // ---------- Uhr, Name und Status im HD-Stil ----------
 static const char* HD_TAG[] = {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"};
 static const char* HD_MONAT[] = {"Januar", "Februar", "M\x84rz", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"};
@@ -404,13 +441,7 @@ void hdRuheText(GFXcanvas8& c, uint32_t t, const String& name, const String& zei
   bool zeit = getLocalTime(&tt, 0);
   char uhr[6] = "--:--";
   if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", tt.tm_hour, tt.tm_min);
-  int uw = hdBreite(HD_UHR, uhr);
-  if ((t / 1000) % 2 && zeit) {  // Doppelpunkt blinkt: Luecke gleicher Breite
-    char a[3] = {uhr[0], uhr[1], 0};
-    int ux = (240 - uw) / 2;
-    hdText(c, HD_UHR, a, ux, 114, R_ELFENBEIN, 3);
-    hdText(c, HD_UHR, uhr + 3, ux + hdBreite(HD_UHR, a) + hdBreite(HD_UHR, ":"), 114, R_ELFENBEIN, 3);
-  } else hdText(c, HD_UHR, uhr, -1, 114, R_ELFENBEIN, 3);
+  int uw = hdUhr(c, *uhrSchrift(), uhr, (t / 1000) % 2 && zeit, R_ELFENBEIN, 114);
   // Blutstrich unter der Uhr
   int sx = (240 - uw) / 2;
   for (int i = 0; i < uw; i++) {

@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.8.0"
+#define FW_VERSION "1.9.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -43,7 +43,7 @@ void bildspeicherHolen();
 void bildspeicherFrei();
 
 // Vor allen Funktionen, damit die automatisch erzeugten Deklarationen den Typ kennen
-enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE };
+enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE, WECKER };
 
 // ---------- Pins (siehe Steckplan) ----------
 const int PIN_DIN = 32, PIN_CLK = 33, PIN_DC = 25, PIN_BL = 26, PIN_CS = 13;  // LCD, RST am EN-Pin
@@ -81,6 +81,7 @@ struct Config {
   bool ton, tonNacht;          // Ton an / nachts stumm
   String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
   String uhr;                  // Uhr im Ruhebild: gross, klein, analog
+  String uhrSchrift;           // Schrift der grossen Uhr: pixel, antiqua, fraktur, modern, elegant
   uint16_t drehen;             // Display-Drehung nach links in Grad: 0, 90, 180, 270
   String schnell;              // Text fuer Doppelklick
   String dcToken, dcUser;      // Discord-Bot-Token und Discord-ID des anderen (leer = aus), siehe DISCORD-BOT.md
@@ -121,6 +122,7 @@ void cfgLaden(const char* ns, Config& c) {
   c.tonNacht = prefs.getBool("tonn", true);
   c.meinStatus = prefs.getString("mstat", "");
   c.uhr = prefs.getString("uhr", "gross");
+  c.uhrSchrift = prefs.getString("uschr", "pixel");
   c.drehen = prefs.getUShort("dreh", 0);
   c.schnell = prefs.getString("schnell", "Bin gleich da!");
   c.dcToken = prefs.getString("dctok", "");
@@ -159,6 +161,7 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putBool("tonn", c.tonNacht);
   prefs.putString("mstat", c.meinStatus);
   prefs.putString("uhr", c.uhr);
+  prefs.putString("uschr", c.uhrSchrift);
   prefs.putUShort("dreh", c.drehen);
   prefs.putString("schnell", c.schnell);
   prefs.putString("dctok", c.dcToken);
@@ -176,6 +179,12 @@ void videoTeil(const uint8_t* p, unsigned len);  // in video.h
 void videoBefehl(JsonDocument& d);
 bool fsStart();
 bool videoVorhanden();
+void weckerPruefen();  // in wecker.h
+void weckerSchleife(int k);
+void weckerBefehl(JsonDocument& d);
+void weckerLaden();
+void weckerStatus(JsonDocument& d);
+bool weckerRing();
 
 // ---------- Hardware ----------
 class LampST7789 : public Adafruit_ST7789 {
@@ -307,7 +316,7 @@ bool nachtJetzt() { return istNacht() && modus == RUHE; }
 
 void helligkeitAnwenden() {
   static int letzte = -1;
-  int soll = nachtJetzt() ? cfg.hellNacht : cfg.hell;
+  int soll = modus == WECKER ? 255 : nachtJetzt() ? cfg.hellNacht : cfg.hell;
   if (soll == letzte) return;
   letzte = soll;
   ledcWrite(PIN_BL, soll);
@@ -484,9 +493,11 @@ void statusSenden() {
   d["termin"] = termin;
   d["partner_zuletzt"] = partnerZuletzt;
   d["uhr"] = cfg.uhr;
+  d["uhr_schrift"] = cfg.uhrSchrift;
   d["drehen"] = cfg.drehen;
   d["wlan"] = WiFi.SSID();
   d["video"] = videoVorhanden();
+  weckerStatus(d);
   JsonArray wl = d["wlans"].to<JsonArray>();
   for (int i = 0; i < wlanAnzahl; i++) wl.add(wlans[i].ssid);
   d["schnell"] = cfg.schnell;
@@ -502,7 +513,7 @@ void statusSenden() {
   d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
-  char buf[1480];  // MQTT-Puffer ist 1536 (inkl. Thema); mit 8 WLAN-Namen wird der Status ~1,3 KB
+  char buf[2400];  // MQTT-Puffer ist 2560 (inkl. Thema); mit 8 WLANs und 8 Weckern bis ~1,7 KB
   size_t n = serializeJson(d, buf, sizeof(buf));
   if (n >= sizeof(buf) - 1) logf("Status zu gross (%u Bytes)\n", (unsigned)measureJson(d));
   mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
@@ -870,6 +881,7 @@ void configEmpfangen(JsonObject c) {
   if (c["ton_nacht"].is<bool>()) neu.tonNacht = c["ton_nacht"];
   if (c["mein_status"].is<const char*>()) neu.meinStatus = c["mein_status"].as<const char*>();
   if (c["uhr"].is<const char*>()) neu.uhr = c["uhr"].as<const char*>();
+  if (c["uhr_schrift"].is<const char*>()) neu.uhrSchrift = c["uhr_schrift"].as<const char*>();
   bool drehNeu = false;
   if (c["drehen"].is<int>()) { int g = ((c["drehen"].as<int>() / 90) % 4 + 4) % 4 * 90; drehNeu = g != cfg.drehen; neu.drehen = g; }
   if (c["schnell"].is<const char*>()) neu.schnell = String(c["schnell"].as<const char*>()).substring(0, 40);
@@ -953,6 +965,7 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
   else if (d["test_nachricht"] | false) benachrichtigen("Test von der Zocken-Lampe " + cfg.name);
   else if (d["video_start"].is<JsonObject>() || d["video_ende"].is<bool>() || d["video_weg"].is<bool>()) videoBefehl(d);
+  else if (d["wecker"].is<JsonArray>() || d["wecker_jetzt"].is<bool>() || d["wecker_stopp"].is<bool>()) weckerBefehl(d);
   else if (d["log"].is<bool>()) { fernLog = d["log"]; logf("Fern-Log %s, v%s\n", fernLog ? "an" : "aus", FW_VERSION); }
 }
 
@@ -1309,6 +1322,7 @@ void setup() {
     }
   }
   fsStart();  // Speicher fuer das eigene Video
+  weckerLaden();
   drehungAnwenden();
   probeServer = sysFlag("probe");
   prefs.begin("sys", false);
@@ -1351,7 +1365,7 @@ void setup() {
   mqtt.setClient(cfg.tls ? (Client&)netTls : (Client&)netPlain);
   mqtt.setServer(cfg.host.c_str(), cfg.port);
   mqtt.setCallback(mqttEmpfang);
-  mqtt.setBufferSize(1536);
+  mqtt.setBufferSize(2560);  // Status mit WLANs und Weckern
   mqtt.setKeepAlive(60);
   logf("lampe%d -> lampe%d, Server %s:%d\n", cfg.nr, cfg.pnr, cfg.host.c_str(), cfg.port);
   mqttVerbinden();
@@ -1456,6 +1470,7 @@ void loop() {
     }
   }
 
+  weckerPruefen();
   int k = knopf();
   uint32_t dauer = millis() - modusSeit;
   switch (modus) {
@@ -1497,6 +1512,9 @@ void loop() {
     case ANZEIGE:
       if (k || dauer > ANZEIGE_MS) zuRuhe();
       break;
+    case WECKER:
+      weckerSchleife(k);
+      break;
   }
   ringAktualisieren();
   dcSchleife();
@@ -1512,3 +1530,4 @@ void loop() {
 
 // Discord-Bot (nur aktiv, wenn eingerichtet)
 #include "discord.h"
+#include "wecker.h"

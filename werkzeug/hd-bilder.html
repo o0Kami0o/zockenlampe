@@ -311,6 +311,8 @@ function schrift(name, font, zeichen) {
   }
   let s = `const uint8_t ${name}_BITS[] PROGMEM = {${hex(bits, 32)}\n};\n`;
   s += `const HdGlyph ${name}_G[] PROGMEM = {\n` + glyphen.map((q) => `  {${q.join(", ")}},`).join("\n") + "\n};\n";
+  if (zeichen.startsWith("0123")) s += `// Breite von 88:88: ${glyphen[8][5] * 4 + glyphen[10][5]} px
+`;
   s += `const HdFont ${name} = {${name}_BITS, ${name}_G, ${zeichen.codePointAt(0)}, ${[...zeichen].length}, ${hoehe}};\n`;
   return s;
 }
@@ -335,6 +337,10 @@ async function los() {
   }
   // Schriften: Uhr (Garamond fett), Text (Garamond), Titel (Fraktur)
   out += schrift("HD_UHR", "bold 74px Garamond", "0123456789:");
+  // weitere Uhr-Schriften zur Auswahl in der App (uhr_schrift)
+  out += schrift("HD_UHR_FRAKTUR", "68px 'Old English Text MT'", "0123456789:");
+  out += schrift("HD_UHR_MODERN", "bold 74px Bahnschrift", "0123456789:");
+  out += schrift("HD_UHR_ELEGANT", "78px 'Bodoni MT'", "0123456789:");
   out += "// Text- und Titelschrift: ASCII 32..126, danach " + "ae oe ue Ae Oe Ue ss" + "\n";
   out += schrift("HD_TEXT", "bold 21px Garamond", ascii + UMLAUTE);
   out += schrift("HD_KLEIN", "15px Garamond", ascii + UMLAUTE);

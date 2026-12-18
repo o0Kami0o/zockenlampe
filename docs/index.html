@@ -99,19 +99,25 @@
         <p class="hinweis oben" id="h-hg-hd">HD im Bloodborne-Stil: gemalt, mit passender Uhr, Schrift und blutrotem Ring</p>
         <div class="hgs" id="hgs-hd" role="radiogroup" aria-labelledby="h-hg h-hg-hd"></div>
         <div id="video-feld" hidden>
-          <p class="hinweis oben" id="h-hg-video">Eigenes Video (kurze Schleife, ohne Ton)</p>
+          <p class="hinweis oben" id="h-hg-video">Eigenes Bild (volle Auflösung) oder Video (kurze Schleife, ohne Ton)</p>
           <div class="hgs" id="hgs-video" role="radiogroup" aria-labelledby="h-hg h-hg-video"></div>
           <div class="reihe">
+            <button type="button" class="klein" id="bild-knopf">Bild hochladen</button>
             <button type="button" class="klein" id="video-knopf">Video hochladen</button>
             <button type="button" class="klein" id="video-weg" hidden>Video löschen</button>
           </div>
           <input type="file" id="video-datei" accept="video/*" hidden>
+          <input type="file" id="bild-datei" accept="image/*" hidden>
         </div>
       </section>
 
       <section aria-labelledby="h-display">
         <h2 id="h-display">Display</h2>
         <div class="chips" id="uhr-chips" role="radiogroup" aria-label="Uhr"></div>
+        <div id="uhr-schrift-feld" hidden>
+          <p class="hinweis oben">Schrift der großen Uhr</p>
+          <div class="chips" id="uhr-schrift-chips" role="radiogroup" aria-label="Schrift der großen Uhr"></div>
+        </div>
         <div id="dreh-feld" hidden>
           <p class="hinweis oben">Display drehen</p>
           <div class="chips" id="dreh-chips" role="radiogroup" aria-label="Display drehen"></div>
@@ -171,6 +177,28 @@
           <button type="submit" class="klein">WLAN speichern</button>
         </form>
         <p class="hinweis">Das Passwort geht nur an die Lampe und wird in der App nicht gespeichert.</p>
+      </section>
+
+      <section aria-labelledby="h-wecker" id="wecker-feld" hidden>
+        <h2 id="h-wecker">Wecker</h2>
+        <p class="hinweis">10 Minuten vorher geht im Ring langsam die Sonne auf. Zur Weckzeit klingelt die Lampe, auch im Nachtmodus. Knopf kurz = aus, lang = 9 Minuten schlummern.</p>
+        <ul class="wecker-liste" id="wecker-liste"></ul>
+        <div class="reihe">
+          <button type="button" class="klein" id="wecker-neu">Wecker hinzufügen</button>
+          <button type="button" class="klein" id="wecker-test">Jetzt testen</button>
+          <button type="button" class="klein" id="wecker-stopp">Ausschalten</button>
+        </div>
+        <details class="wecker-handy">
+          <summary>Mit dem Handy-Wecker koppeln</summary>
+          <p>Das Handy kann der Lampe beim Klingeln selbst Bescheid geben. Dafür schickt es eine kleine Nachricht an den Server:</p>
+          <ol>
+            <li>In der EMQX-Konsole (wo der Server läuft) unter „API Key“ einen Schlüssel anlegen. Schlüssel und Secret sind Benutzer und Passwort. Die REST-API-Adresse steht auf der Übersichtsseite.</li>
+            <li><strong>iPhone:</strong> Kurzbefehle → Automation → Neu → „Wecker“ → „Wenn ein Wecker klingelt“ (gibt es das nicht: „Wird gestoppt“) → „Sofort ausführen“.</li>
+            <li>Aktion „Inhalte von URL abrufen“: URL = REST-API-Adresse + <code>/publish</code>, Methode POST, Header <code>Authorization</code> = Basic mit Schlüssel und Secret, Anfragetext JSON:<br><code>topic</code> = <code id="wecker-thema"></code><br><code>payload</code> = <code>{"wecker_jetzt":true}</code></li>
+            <li>Optional zweite Automation „Wird gestoppt“ mit <code>{"wecker_stopp":true}</code>.</li>
+            <li><strong>Android:</strong> dasselbe mit Tasker, Automate oder „Sleep as Android“ (Ereignis Wecker → HTTP-Anfrage).</li>
+          </ol>
+        </details>
       </section>
 
       <section aria-labelledby="h-aktionen">
@@ -272,7 +300,7 @@
 <dialog id="video-dialog" aria-labelledby="video-titel">
   <h1 id="video-titel">Video als Hintergrund</h1>
   <canvas id="video-vorschau" width="240" height="240" aria-label="Vorschau, so wie es die Lampe zeigt"></canvas>
-  <div class="formular">
+  <div class="formular" id="video-einstellungen">
     <label>Ab Sekunde <output id="video-start-wert">0,0 s</output>
       <input type="range" id="video-start" min="0" max="0" step="0.1" value="0">
     </label>

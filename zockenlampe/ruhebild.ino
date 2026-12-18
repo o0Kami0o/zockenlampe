@@ -606,6 +606,10 @@ void ruheMalen(uint32_t t) {
   } else if (cfg.uhr == "klein") {
     schrift(c, uhr, 50, 4, uf, -1);
     yDatum = 92; yTermin = 116;
+  } else if (uhrSchrift()) {  // gewaehlte Schrift (Antiqua, Fraktur, Modern, Elegant)
+    char u[6] = "--:--";
+    if (zeit) snprintf(u, sizeof(u), "%02d:%02d", tt.tm_hour, tt.tm_min);
+    hdUhr(c, *uhrSchrift(), u, (t / 1000) % 2 && zeit, uf, 114);
   } else {
     schrift(c, uhr, 58, 7, uf, -1);
   }
@@ -660,6 +664,7 @@ void ringRuhe(uint32_t t) {
   static float kerze = 1;
   if (t - letzt < 40) return;
   letzt = t;
+  if (weckerRing()) return;  // Sonnenaufgang vor dem Wecken
   if (istNacht() || cfg.ringEffekt == "aus" || cfg.ringEffekt == "") {
     static uint32_t aus = 0;
     if (t - aus > 1000) { aus = t; ring.clear(); ring.show(); }

@@ -1,4 +1,5 @@
-// Eigenes Video als Hintergrund (ab 1.8.0). Die App verkleinert das Video, waehlt 224 Farben und
+// Eigenes Video oder Bild als Hintergrund (Video ab 1.8.0, Bild in voller Aufloesung 240 x 240 ab 1.9.0;
+// ein Bild ist ein "Video" mit einem einzigen Bild). Die App verkleinert das Video, waehlt 224 Farben und
 // schickt die Datei in Stuecken zu 1 KB ueber MQTT (Thema lampeN/video, je 4 Byte Position + Daten).
 // Die Lampe speichert sie im eigenen Speicher (384 KB) und spielt sie in einer Schleife ab,
 // vergroessert auf 240 x 240. Uhr und Schrift laufen dann im HD-Stil (siehe hd.h).
@@ -98,7 +99,7 @@ bool videoOeffnen() {
   videoLesen = LittleFS.open(VIDEO_DATEI, "r");
   if (!videoLesen) return false;
   bool gut = videoLesen.read(videoKopf, 8) == 8 && videoKopf[0] == 'Z' && videoKopf[1] == 'V' &&
-             videoKopf[2] >= 32 && videoKopf[2] <= 160 && videoKopf[3] >= 32 && videoKopf[3] <= 160 &&
+             videoKopf[2] >= 32 && videoKopf[2] <= 240 && videoKopf[3] >= 32 && videoKopf[3] <= 240 &&
              videoKopf[4] >= 1 && videoKopf[5] >= 1 && videoKopf[5] <= 30 &&
              videoLesen.size() == VIDEO_KOPF + (uint32_t)videoKopf[4] * videoKopf[2] * videoKopf[3] &&
              videoLesen.read(videoPal, sizeof(videoPal)) == sizeof(videoPal);
@@ -114,7 +115,7 @@ bool videoMalen(GFXcanvas8& c, uint32_t t) {
   uint32_t bild = (uint32_t)((uint64_t)t * fps / 1000) % n;
   hdPaletteLaden(videoPal, 2);
   if (!videoLesen.seek(VIDEO_KOPF + bild * w * h)) { videoSchliessen(); return false; }
-  uint8_t zeile[160];
+  static uint8_t zeile[240];
   uint8_t* buf = c.getBuffer();
   int gelesen = -1;
   for (int y = 0; y < 240; y++) {

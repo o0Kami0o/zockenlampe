@@ -56,6 +56,14 @@ const UHREN = [
   ["klein", "Kleine Uhr"],
   ["analog", "Zeigeruhr"],
 ];
+// Schrift der grossen Uhr (ab Firmware 1.9.0)
+const UHR_SCHRIFTEN = [
+  ["pixel", "Pixel"],
+  ["antiqua", "Antiqua"],
+  ["fraktur", "Fraktur"],
+  ["modern", "Modern"],
+  ["elegant", "Elegant"],
+];
 const DREHUNGEN = [
   ["0", "Normal"],
   ["90", "90° nach links"],
@@ -430,10 +438,13 @@ function fernbedienungFuellen() {
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
   auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   $("#video-feld").hidden = l.video === undefined;
-  auswahlKnoepfe($("#hgs-video"), l.video ? [["video", "Mein Video"]] : [], l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  auswahlKnoepfe($("#hgs-video"), l.video ? [["video", "Eigenes Bild/Video"]] : [], l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   $("#video-weg").hidden = !l.video;
   auswahlKnoepfe($("#hgs-hd"), HD_HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   auswahlKnoepfe($("#uhr-chips"), UHREN, l.uhr || "gross", (w, t) => config(n, { uhr: w }, t));
+  $("#uhr-schrift-feld").hidden = l.uhr_schrift === undefined;
+  auswahlKnoepfe($("#uhr-schrift-chips"), UHR_SCHRIFTEN, l.uhr_schrift || "pixel", (w, t) => config(n, { uhr_schrift: w }, `Uhr-Schrift: ${t}`));
+  weckerZeigen(n, l);
   // Drehen gibt es erst ab Firmware 1.5.3; aeltere Lampen melden kein "drehen"
   $("#dreh-feld").hidden = l.drehen === undefined;
   auswahlKnoepfe($("#dreh-chips"), DREHUNGEN, String(l.drehen ?? 0), (w, t) => config(n, { drehen: Number(w) }, `Display: ${t}`));
@@ -903,7 +914,7 @@ async function videoHochladen() {
       befehl(n, { video_ende: true });
       const r = await warteAntwort(n, 10000);
       if (r?.video === "fertig") {
-        config(n, { hg: "video", video: true }, "Video läuft jetzt auf der Lampe");
+        config(n, { hg: "video", video: true }, bildModus ? "Bild ist jetzt der Hintergrund" : "Video läuft jetzt auf der Lampe");
         $("#video-dialog").close();
         return;
       }
@@ -955,3 +966,118 @@ $("#video-weg").addEventListener("click", () => {
     toast("Video gelöscht");
   }
 });
+
+// ---------- Eigenes Bild in voller Aufloesung (ab Firmware 1.9.0) ----------
+// Ein Bild ist fuer die Lampe ein "Video" mit einem einzigen Bild in 240 x 240, mit Fehlerstreuung
+// (Floyd-Steinberg), damit Verlaeufe trotz 224 Farben weich aussehen.
+let bildModus = false;
+function dialogFuer(bild) {
+  bildModus = bild;
+  $("#video-titel").textContent = bild ? "Bild als Hintergrund" : "Video als Hintergrund";
+  $("#video-einstellungen").hidden = bild;
+}
+$("#video-knopf").addEventListener("click", () => dialogFuer(false), true);
+$("#bild-knopf").addEventListener("click", () => $("#bild-datei").click());
+$("#bild-datei").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  dialogFuer(true);
+  videoLauf++;
+  clearInterval(videoZeiger);
+  videoDaten = null;
+  $("#video-fortschritt").hidden = true;
+  $("#video-senden").disabled = true;
+  videoText("Bild wird umgerechnet ...");
+  $("#video-dialog").showModal();
+  let quelle;
+  try { quelle = await createImageBitmap(f); } catch { videoText("Dieses Bild kann der Browser nicht öffnen."); return; }
+  const W = 240, c = document.createElement("canvas");
+  c.width = c.height = W;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  const s = Math.min(quelle.width, quelle.height);
+  g.imageSmoothingQuality = "high";
+  g.drawImage(quelle, (quelle.width - s) / 2, (quelle.height - s) / 2, s, s, 0, 0, W, W);
+  const px = g.getImageData(0, 0, W, W);
+  await pause(20);
+  const pal = farbenWaehlen([px.data]), cache = new Map();
+  const datei = new Uint8Array(VIDEO_KOPF + W * W);
+  datei.set([90, 86, W, W, 1, 1, 0, 0]);
+  datei.set(pal.flat(), 8);
+  const f32 = Float32Array.from(px.data);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const r = Math.max(0, Math.min(255, f32[i])), gg = Math.max(0, Math.min(255, f32[i + 1])), b = Math.max(0, Math.min(255, f32[i + 2]));
+    const n = naechsteFarbe(pal, cache, r, gg, b);
+    datei[VIDEO_KOPF + y * W + x] = n;
+    const fehler = [r - pal[n][0], gg - pal[n][1], b - pal[n][2]];
+    const streu = (dx, dy, w) => {
+      if (x + dx < 0 || x + dx >= W || y + dy >= W) return;
+      const j = ((y + dy) * W + x + dx) * 4;
+      for (let k = 0; k < 3; k++) f32[j + k] += fehler[k] * w;
+    };
+    streu(1, 0, 7 / 16); streu(-1, 1, 3 / 16); streu(0, 1, 5 / 16); streu(1, 1, 1 / 16);
+  }
+  for (let i = 0; i < W * W; i++) { const p = pal[datei[VIDEO_KOPF + i]]; px.data.set([p[0], p[1], p[2], 255], i * 4); }
+  $("#video-vorschau").getContext("2d").putImageData(px, 0, 0);
+  videoDaten = datei;
+  videoText(`240 × 240 Pixel, ${Math.round(datei.length / 1024)} KB. Ersetzt ein hochgeladenes Video.`);
+  $("#video-senden").disabled = false;
+});
+
+// ---------- Wecker (ab Firmware 1.9.0) ----------
+const TAGE = [["Mo", 2], ["Di", 4], ["Mi", 8], ["Do", 16], ["Fr", 32], ["Sa", 64], ["So", 1]];
+function weckerSenden(n, liste) {
+  if (!befehl(n, { wecker: liste })) return;
+  lampen[n].wecker = liste;
+  allesZeigen();
+}
+function weckerZeigen(n, l) {
+  $("#wecker-feld").hidden = !Array.isArray(l.wecker);
+  if (!Array.isArray(l.wecker)) return;
+  const box = $("#wecker-liste");
+  if (box.contains(document.activeElement) && document.activeElement.type === "time") return;  // nicht beim Tippen stoeren
+  box.textContent = "";
+  const liste = l.wecker.map((w) => ({ ...w }));
+  if (!liste.length) { const li = document.createElement("li"); li.textContent = "Noch kein Wecker gestellt"; box.append(li); }
+  liste.forEach((w, i) => {
+    const li = document.createElement("li");
+    const zeit = document.createElement("input");
+    zeit.type = "time";
+    zeit.value = w.z;
+    zeit.setAttribute("aria-label", "Weckzeit");
+    zeit.addEventListener("change", () => { if (zeit.value) { liste[i].z = zeit.value; weckerSenden(n, liste); } });
+    const an = document.createElement("label");
+    an.className = "schalter";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = w.a;
+    cb.addEventListener("change", () => { liste[i].a = cb.checked; weckerSenden(n, liste); });
+    an.append(cb, " an");
+    const tage = document.createElement("div");
+    tage.className = "tage";
+    for (const [name, bit] of TAGE) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = name;
+      b.setAttribute("aria-pressed", !!(w.t & bit));
+      b.addEventListener("click", () => { liste[i].t ^= bit; weckerSenden(n, liste); });
+      tage.append(b);
+    }
+    const weg = document.createElement("button");
+    weg.type = "button";
+    weg.className = "klein";
+    weg.textContent = "Löschen";
+    weg.addEventListener("click", () => { liste.splice(i, 1); weckerSenden(n, liste); });
+    const hinweis = document.createElement("span");
+    hinweis.className = "hinweis";
+    hinweis.textContent = w.t ? "" : "einmalig";
+    li.append(zeit, an, weg, tage, hinweis);
+    box.append(li);
+  });
+  $("#wecker-neu").disabled = liste.length >= 8;
+  $("#wecker-neu").onclick = () => weckerSenden(n, [...liste, { z: "07:00", t: 62, a: true }]);
+  $("#wecker-thema").textContent = `${THEMA}/lampe${n}/cmd`;
+}
+$("#wecker-test").addEventListener("click", () => { if (befehl(ziel(), { wecker_jetzt: true })) toast("Wecker klingelt jetzt"); });
+$("#wecker-stopp").addEventListener("click", () => { if (befehl(ziel(), { wecker_stopp: true })) toast("Wecker aus"); });
