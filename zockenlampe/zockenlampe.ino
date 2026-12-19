@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.10.0"
+#define FW_VERSION "1.10.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -545,6 +545,7 @@ void sende(const char* typ, const char* text = nullptr, const char* anim = nullp
 
 bool update(const char* url, const char* sha);
 bool manifestPruefen(bool installieren);
+bool updateNachStart = false;  // dieser Start kam von einem gescheiterten Update-Versuch
 bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach, const String& url);
 
 // ---------- Benachrichtigungen (Discord, WhatsApp) ----------
@@ -1124,7 +1125,11 @@ int versionVergleich(const char* a, const char* b) {
 
 bool manifestPruefen(bool installieren) {
   dcPause();
+  // Der Bildspeicher (57 KB) muss weg, sonst bleibt kein Block, der fuer die verschluesselte Verbindung reicht
+  // (ab 1.7 scheiterte die Update-Liste deshalb mit HTTP -1). Danach wird er neu geholt und das Bild neu gemalt.
+  bildspeicherFrei();
   bool ok = manifestPruefenJetzt(installieren);
+  bildspeicherHolen();
   dcWeiter();
   return ok;
 }
@@ -1137,8 +1142,16 @@ bool manifestPruefenJetzt(bool installieren) {
   if (!httpOeffnen(http, sicher, einfach, cfg.manifest)) { logf("Update-Liste: Link ungueltig\n"); return false; }
   int code = http.GET();
   if (code != 200) {
-    logf("Update-Liste: HTTP %d\n", code);
+    logf("Update-Liste: HTTP %d (groesster freier Block %u)\n", code, ESP.getMaxAllocHeap());
     http.end();
+    // Scheitert meist, weil der Speicher nach langer Laufzeit zerstueckelt ist (TLS braucht ~45 KB am Stueck).
+    // Dann neu starten und gleich nach dem Start pruefen, bevor MQTT und Discord Speicher belegen. Nur einmal je Versuch.
+    if (code < 0 && installieren && modus == RUHE && !updateNachStart && ESP.getMaxAllocHeap() < 50000) {
+      logf("Update-Liste: Neustart, dann sofort pruefen\n");
+      prefs.begin("sys", false); prefs.putBool("updStart", true); prefs.end();
+      delay(300);
+      ESP.restart();
+    }
     return false;
   }
   JsonDocument d;
@@ -1376,6 +1389,14 @@ void setup() {
   mqtt.setBufferSize(2560);  // Status mit WLANs und Weckern
   mqtt.setKeepAlive(60);
   logf("lampe%d -> lampe%d, Server %s:%d\n", cfg.nr, cfg.pnr, cfg.host.c_str(), cfg.port);
+  prefs.begin("sys", false);
+  updateNachStart = prefs.getBool("updStart", false);
+  if (updateNachStart) prefs.remove("updStart");
+  prefs.end();
+  if (updateNachStart && WiFi.status() == WL_CONNECTED) {  // jetzt ist der Speicher noch frei
+    logf("Update-Pruefung direkt nach dem Start\n");
+    manifestPruefen(true);
+  }
   mqttVerbinden();
   if (pruefeNeueVersion) manifestPruefen(false);  // bestaetigt die Version auch ohne MQTT
   zuRuhe();
