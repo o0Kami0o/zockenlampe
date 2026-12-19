@@ -49,7 +49,15 @@ const HINTERGRUENDE = [
   ["ruinenfeuer", "Leuchtfeuer (Dark-Souls-Stil)"],
   ["drachenburg", "Drachenburg (Souls-Stil)"],
   ["neonbucht", "Neonbucht (GTA-Stil)"],
+  ["atom", "Atom-Alarm"],
   ["zufall", "Jeden Tag anders"],
+];
+// Klang der Benachrichtigungen (ab Firmware 1.10.0)
+const KLAENGE = [
+  ["standard", "Standard"],
+  ["retro", "Retro"],
+  ["sanft", "Sanft"],
+  ["nuke", "Atom-Alarm"],
 ];
 const UHREN = [
   ["gross", "Große Uhr"],
@@ -458,6 +466,8 @@ function fernbedienungFuellen() {
   if (document.activeElement !== $("#ring_farbe")) $("#ring_farbe").value = hexFarbe(l.ring_farbe);
   $("#ton").checked = l.ton ?? true;
   $("#ton_nacht").checked = l.ton_nacht ?? true;
+  $("#klang-feld").hidden = l.klang === undefined;
+  auswahlKnoepfe($("#klang-chips"), KLAENGE, l.klang || "standard", (w, t) => config(n, { klang: w }, `Klang: ${t} (die Lampe spielt ihn einmal vor)`));
   prozentTexte();
   // Namen-Formular
   const f = $("#namen-form");

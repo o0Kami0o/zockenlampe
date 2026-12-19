@@ -140,8 +140,8 @@ void leinwandZeigen() {
 // ---------- Szenen ----------
 const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer",
                         "jagdnacht", "ruinenfeuer", "drachenburg", "neonbucht",
-                        "hd_blutmond", "hd_gasse", "video"};  // ab Nr. 10: HD-Bilder, 12: eigenes Video
-const int SZENEN_ANZAHL = 13;
+                        "hd_blutmond", "hd_gasse", "video", "atom"};  // ab Nr. 10: HD-Bilder, 12: eigenes Video, 13: Atom
+const int SZENEN_ANZAHL = 14;
 const int PIXEL_SZENEN = 10;
 
 int szeneJetzt() {
@@ -481,6 +481,7 @@ void paletteModus(int nr) {
 }
 
 #include "kampf.h"  // Kampfszenen und Gesendet-Bild
+#include "atom.h"   // Strahlenzeichen mit Rissen
 
 void szeneMalen(GFXcanvas8& c, uint32_t t) {
   if (!hdJetzt()) paletteModus(-1);
@@ -499,6 +500,7 @@ void szeneMalen(GFXcanvas8& c, uint32_t t) {
     case 7: szeneLeuchtfeuer(c, t); break;
     case 8: szeneDrachenburg(c, t); break;
     case 9: szeneNeonbucht(c, t); break;
+    case 13: szeneAtom(c, t); break;
     default: szeneSterne(c, t);
   }
 }
@@ -597,7 +599,7 @@ void ruheMalen(uint32_t t) {
   bool zeit = getLocalTime(&tt, 0);
   char uhr[6] = "--:--";
   if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", tt.tm_hour, tt.tm_min);
-  uint8_t uf = nachtJetzt() ? FB(153, 153, 255) : FB(255, 230, 102);
+  uint8_t uf = nachtJetzt() ? FB(153, 153, 255) : szeneJetzt() == 13 ? FB(255, 255, 255) : FB(255, 230, 102);
   if ((t / 1000) % 2 && zeit) uhr[2] = ' ';  // Doppelpunkt blinkt
   int yDatum = 122, yTermin = 148;
   if (cfg.uhr == "analog") {
@@ -675,6 +677,7 @@ void ringRuhe(uint32_t t) {
   int sz = szeneJetzt();
   bool hd = sz == 10 || sz == 11;
   if (hd) { r = 200; g = 0; b = 12; }  // HD-Stil: Blutrot
+  if (sz == 13) { r = 40; g = 255; b = 0; }  // Atom: giftgruen
   if (cfg.ringEffekt == "regenbogen") {
     for (int i = 0; i < RING_LEDS; i++) {
       uint32_t f = ring.gamma32(ring.ColorHSV((t * 12 + i * 65536 / RING_LEDS) & 0xFFFF, 255, (uint8_t)(255 * k)));

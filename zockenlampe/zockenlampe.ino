@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.9.0"
+#define FW_VERSION "1.10.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -81,6 +81,7 @@ struct Config {
   bool ton, tonNacht;          // Ton an / nachts stumm
   String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
   String uhr;                  // Uhr im Ruhebild: gross, klein, analog
+  String klang;                // Klang der Benachrichtigungen: standard, retro, sanft, nuke
   String uhrSchrift;           // Schrift der grossen Uhr: pixel, antiqua, fraktur, modern, elegant
   uint16_t drehen;             // Display-Drehung nach links in Grad: 0, 90, 180, 270
   String schnell;              // Text fuer Doppelklick
@@ -123,6 +124,7 @@ void cfgLaden(const char* ns, Config& c) {
   c.meinStatus = prefs.getString("mstat", "");
   c.uhr = prefs.getString("uhr", "gross");
   c.uhrSchrift = prefs.getString("uschr", "pixel");
+  c.klang = prefs.getString("klang", "standard");
   c.drehen = prefs.getUShort("dreh", 0);
   c.schnell = prefs.getString("schnell", "Bin gleich da!");
   c.dcToken = prefs.getString("dctok", "");
@@ -162,6 +164,7 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putString("mstat", c.meinStatus);
   prefs.putString("uhr", c.uhr);
   prefs.putString("uschr", c.uhrSchrift);
+  prefs.putString("klang", c.klang);
   prefs.putUShort("dreh", c.drehen);
   prefs.putString("schnell", c.schnell);
   prefs.putString("dctok", c.dcToken);
@@ -494,6 +497,7 @@ void statusSenden() {
   d["partner_zuletzt"] = partnerZuletzt;
   d["uhr"] = cfg.uhr;
   d["uhr_schrift"] = cfg.uhrSchrift;
+  d["klang"] = cfg.klang;
   d["drehen"] = cfg.drehen;
   d["wlan"] = WiFi.SSID();
   d["video"] = videoVorhanden();
@@ -749,6 +753,7 @@ void bildZeichnen(Adafruit_GFX& cv, const char* name, uint32_t t) {
 }
 
 const int TON_ANIM[] = {1047, 90, 1319, 90, 1568, 90, 2093, 160};
+#include "klang.h"  // Klang-Themen (standard, retro, sanft, nuke)
 
 // Spielt eine Animation ca. 6 Sekunden; danach bleibt das letzte Bild als Anzeige stehen.
 void spielAnimation(const char* name, const String& von) {
@@ -766,7 +771,7 @@ void spielAnimation(const char* name, const String& von) {
   tft.fillRect(0, ANIM_H, 240, 240 - ANIM_H, ST77XX_BLACK);
   textMitte(toLcd(info->titel), ANIM_H + 10, 2, ST77XX_YELLOW);
   if (von.length()) textMitte("von " + von, ANIM_H + 36, 2);
-  melodie(TON_ANIM, 8);
+  klang(K_ANIM);
   uint32_t start = millis();
   while (millis() - start < 6000) {
     esp_task_wdt_reset();
@@ -815,29 +820,29 @@ void nachrichtEmpfangen(JsonDocument& d) {
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(255, 160, 0), true);
     bildNachricht(0x8200, "Zocken um " + offenerTermin + "?", von, "kurz druecken = Bin dabei   lang = Heute nicht");
-    melodie(TON_ANFRAGE, 8);
+    klang(K_ANFRAGE);
   } else if (!strcmp(typ, "anfrage")) {
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(0, 255, 0), true);
     bildNachricht(0x0400, "Bock zu zocken?", von, "kurz druecken = Bin dabei   lang = Heute nicht");
-    melodie(TON_ANFRAGE, 8);
+    klang(K_ANFRAGE);
   } else if (!strcmp(typ, "dabei")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(0, 80, 255), false);
     const char* tz = d["termin"] | "";
     if (*tz) { uint32_t z = terminZeitpunkt(tz); if (z) terminSetzen(z); }
     bildNachricht(0x001F, *tz ? String("Bin dabei! ") + tz : String("Bin dabei!"), von, "kurz druecken = OK");
-    melodie(TON_DABEI, 6);
+    klang(K_DABEI);
   } else if (!strcmp(typ, "nein")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(255, 0, 0), false);
     bildNachricht(0xA000, "Heute nicht", von, "kurz druecken = OK");
-    melodie(TON_NEIN, 6);
+    klang(K_NEIN);
   } else if (!strcmp(typ, "text")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(160, 0, 255), true);
     bildNachricht(0x780F, toLcd(d["text"] | ""), von, "kurz druecken = OK");
-    melodie(TON_TEXT, 6);
+    klang(K_TEXT);
   } else if (!strcmp(typ, "anim")) {
     spielAnimation(d["name"] | "", von);
   }
@@ -882,6 +887,8 @@ void configEmpfangen(JsonObject c) {
   if (c["mein_status"].is<const char*>()) neu.meinStatus = c["mein_status"].as<const char*>();
   if (c["uhr"].is<const char*>()) neu.uhr = c["uhr"].as<const char*>();
   if (c["uhr_schrift"].is<const char*>()) neu.uhrSchrift = c["uhr_schrift"].as<const char*>();
+  bool klangProbe = false;
+  if (c["klang"].is<const char*>()) { neu.klang = c["klang"].as<const char*>(); klangProbe = true; }
   bool drehNeu = false;
   if (c["drehen"].is<int>()) { int g = ((c["drehen"].as<int>() / 90) % 4 + 4) % 4 * 90; drehNeu = g != cfg.drehen; neu.drehen = g; }
   if (c["schnell"].is<const char*>()) neu.schnell = String(c["schnell"].as<const char*>()).substring(0, 40);
@@ -914,6 +921,7 @@ void configEmpfangen(JsonObject c) {
   helligkeitAnwenden();
   if (modus == RUHE) bildRuhe();
   statusSenden();
+  if (klangProbe) klang(K_ANFRAGE);  // neuen Klang vorspielen
 }
 
 // Fernbefehle zur Fehlersuche am Display (Flackern): {"test":"..."}, siehe README.
@@ -1466,7 +1474,7 @@ void loop() {
       setzeModus(ANZEIGE);
       ringSetzen(ring.Color(0, 255, 0), true);
       bildNachricht(0x0400, "Zeit zum Zocken!", toLcd(cfg.partner), "kurz druecken = OK");
-      melodie(TON_ANFRAGE, 8);
+      klang(K_ANFRAGE);
     }
   }
 
