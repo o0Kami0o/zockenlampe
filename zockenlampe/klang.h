@@ -1,4 +1,4 @@
-// Klang-Themen fuer Benachrichtigungen (ab 1.10.0): standard, retro, sanft, nuke
+// Klang-Themen fuer Benachrichtigungen (ab 1.10.0): standard, retro, sanft, nuke, eigen
 // Wird in zockenlampe.ino nach den TON_-Listen eingebunden. Der Gesendet-Klick und der Wecker bleiben gleich.
 enum KlangArt { K_ANFRAGE, K_DABEI, K_NEIN, K_TEXT, K_ANIM };
 
@@ -65,10 +65,28 @@ void nukeKlang(KlangArt art) {
   noTone(PIN_BUZ);
 }
 
+// Eigene Tonfolge aus der App: "Hz,ms,Hz,ms,..."; insgesamt hoechstens 8 s, damit nichts haengt
+void eigeneMelodie() {
+  int noten[96], n = 0, summe = 0;
+  const char* p = cfg.melodie.c_str();
+  while (*p && n < 96) {
+    int hz, ms, weit = 0;
+    if (sscanf(p, "%d,%d%n", &hz, &ms, &weit) != 2) break;
+    p += weit;
+    if (*p == ',') p++;
+    ms = constrain(ms, 20, 1500);
+    if ((summe += ms + 20) > 8000) break;
+    noten[n++] = hz <= 0 ? 0 : constrain(hz, 100, 5000);
+    noten[n++] = ms;
+  }
+  melodie(noten, n);
+}
+
 void klang(KlangArt art) {
   if (!klangErlaubt()) return;
   const String& k = cfg.klang;
   if (k == "nuke") { nukeKlang(art); return; }
+  if (k == "eigen" && art == K_ANFRAGE && cfg.melodie.length()) { eigeneMelodie(); return; }  // der Rest klingt wie Standard
   bool retro = k == "retro", sanft = k == "sanft";
   switch (art) {
     case K_ANFRAGE: retro ? melodie(RETRO_ANFRAGE, 14) : sanft ? melodie(SANFT_ANFRAGE, 6) : melodie(TON_ANFRAGE, 8); break;

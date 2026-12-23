@@ -1,4 +1,4 @@
-// Zocken-Lampe: Knopf druecken -> beim Freund leuchtet "Bock zu zocken?".
+// Bockborne (frueher Zocken-Lampe): Knopf druecken -> beim Freund leuchtet "Bock zu zocken?".
 //
 // Bedienung:
 //   Ruhe:            kurz druecken = "Bock zu zocken?" schicken, lang (1 s) = zufaellige Animation schicken,
@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.10.1"
+#define FW_VERSION "1.11.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -43,7 +43,7 @@ void bildspeicherHolen();
 void bildspeicherFrei();
 
 // Vor allen Funktionen, damit die automatisch erzeugten Deklarationen den Typ kennen
-enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE, WECKER };
+enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE, WECKER, NEWS };
 
 // ---------- Pins (siehe Steckplan) ----------
 const int PIN_DIN = 32, PIN_CLK = 33, PIN_DC = 25, PIN_BL = 26, PIN_CS = 13;  // LCD, RST am EN-Pin
@@ -81,7 +81,13 @@ struct Config {
   bool ton, tonNacht;          // Ton an / nachts stumm
   String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
   String uhr;                  // Uhr im Ruhebild: gross, klein, analog
-  String klang;                // Klang der Benachrichtigungen: standard, retro, sanft, nuke
+  String klang;                // Klang der Benachrichtigungen: standard, retro, sanft, nuke, eigen
+  String melodie;              // eigene Tonfolge: "Hz,ms,Hz,ms,..." (Hz 0 = Pause)
+  String cdName;               // Countdown: Name des Spiels (leer = aus)
+  uint32_t cdTag;              // Countdown: Datum als JJJJMMTT
+  String wetterOrt;            // Wetter: Ortsname (leer = aus)
+  float wetterLat, wetterLon;
+  uint16_t news;               // Spiele-News alle x Minuten, 0 = aus
   String uhrSchrift;           // Schrift der grossen Uhr: pixel, antiqua, fraktur, modern, elegant
   uint16_t drehen;             // Display-Drehung nach links in Grad: 0, 90, 180, 270
   String schnell;              // Text fuer Doppelklick
@@ -125,6 +131,13 @@ void cfgLaden(const char* ns, Config& c) {
   c.uhr = prefs.getString("uhr", "gross");
   c.uhrSchrift = prefs.getString("uschr", "pixel");
   c.klang = prefs.getString("klang", "standard");
+  c.melodie = prefs.getString("melodie", "");
+  c.cdName = prefs.getString("cdname", "");
+  c.cdTag = prefs.getUInt("cdtag", 0);
+  c.wetterOrt = prefs.getString("wort", "");
+  c.wetterLat = prefs.getFloat("wlat", 0);
+  c.wetterLon = prefs.getFloat("wlon", 0);
+  c.news = prefs.getUShort("news", 60);
   c.drehen = prefs.getUShort("dreh", 0);
   c.schnell = prefs.getString("schnell", "Bin gleich da!");
   c.dcToken = prefs.getString("dctok", "");
@@ -165,6 +178,13 @@ void cfgSpeichern(const char* ns, const Config& c) {
   prefs.putString("uhr", c.uhr);
   prefs.putString("uschr", c.uhrSchrift);
   prefs.putString("klang", c.klang);
+  prefs.putString("melodie", c.melodie);
+  prefs.putString("cdname", c.cdName);
+  prefs.putUInt("cdtag", c.cdTag);
+  prefs.putString("wort", c.wetterOrt);
+  prefs.putFloat("wlat", c.wetterLat);
+  prefs.putFloat("wlon", c.wetterLon);
+  prefs.putUShort("news", c.news);
   prefs.putUShort("dreh", c.drehen);
   prefs.putString("schnell", c.schnell);
   prefs.putString("dctok", c.dcToken);
@@ -188,6 +208,14 @@ void weckerBefehl(JsonDocument& d);
 void weckerLaden();
 void weckerStatus(JsonDocument& d);
 bool weckerRing();
+void extrasSchleife();  // in extras.h
+void extrasBefehl(JsonDocument& d);
+void newsSchleife(int k);
+bool zusatzZeile(uint32_t t, String& s, uint8_t& f);
+bool wetterGueltig();
+int wetterSzene();
+extern int wTemp;
+extern uint32_t wetterNaechste;
 
 // ---------- Hardware ----------
 class LampST7789 : public Adafruit_ST7789 {
@@ -237,6 +265,10 @@ uint32_t statMin = 0, statTx = 0, statRx = 0;
 // Wochenstatistik (Montag bis Sonntag): seit = Datum des Montags als JJJJMMTT
 uint32_t wocheSeit = 0;
 uint16_t wAnf = 0, wBek = 0, wZu = 0, wAnim = 0;
+// Zock-Serie: Wochen in Folge mit mindestens einer Zusage; serieWoche = Montag der letzten gezaehlten Woche
+uint16_t serie = 0;
+uint32_t serieWoche = 0;
+bool serieFeier = false;
 
 // ---------- Rueckfall bei kaputtem Update ----------
 // Eine neue Version gilt erst als gut, wenn sie das Internet erreicht (MQTT oder Update-Liste).
@@ -398,12 +430,12 @@ void statSpeichern() {
   prefs.end();
 }
 
-uint32_t wocheJetzt() {
+uint32_t wocheJetzt(int zurueck = 0) {  // Montag dieser Woche (oder x Wochen davor)
   time_t n = time(nullptr);
   if (n < 1600000000) return 0;
   struct tm t;
   localtime_r(&n, &t);
-  t.tm_mday -= (t.tm_wday + 6) % 7;  // zurueck zum Montag
+  t.tm_mday -= (t.tm_wday + 6) % 7 + 7 * zurueck;  // zurueck zum Montag
   t.tm_hour = 12;
   mktime(&t);
   return (t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday;
@@ -413,6 +445,7 @@ void wocheSpeichern() {
   prefs.putUInt("wseit", wocheSeit);
   prefs.putUShort("wanf", wAnf); prefs.putUShort("wbek", wBek);
   prefs.putUShort("wzu", wZu); prefs.putUShort("wanim", wAnim);
+  prefs.putUShort("serie", serie); prefs.putUInt("serwo", serieWoche);
   prefs.end();
 }
 void wocheLaden() {
@@ -420,6 +453,7 @@ void wocheLaden() {
   wocheSeit = prefs.getUInt("wseit", 0);
   wAnf = prefs.getUShort("wanf", 0); wBek = prefs.getUShort("wbek", 0);
   wZu = prefs.getUShort("wzu", 0); wAnim = prefs.getUShort("wanim", 0);
+  serie = prefs.getUShort("serie", 0); serieWoche = prefs.getUInt("serwo", 0);
   prefs.end();
 }
 void wochePruefen() {
@@ -430,9 +464,17 @@ void wochePruefen() {
     wocheSpeichern();
   }
 }
+// Die Serie reisst erst, wenn eine ganze Woche ohne Zusage vorbei ist
+int serieAktuell() { return serieWoche && (serieWoche == wocheJetzt() || serieWoche == wocheJetzt(1)) ? serie : 0; }
 void wocheZaehlen(uint16_t& z) {
   wochePruefen();
   z++;
+  uint32_t w = wocheJetzt();
+  if (&z == &wZu && w && w != serieWoche) {
+    serie = serieAktuell() + 1;
+    serieWoche = w;
+    serieFeier = serie == 5 || serie % 10 == 0 || serie == 25;
+  }
   wocheSpeichern();
 }
 
@@ -498,6 +540,13 @@ void statusSenden() {
   d["uhr"] = cfg.uhr;
   d["uhr_schrift"] = cfg.uhrSchrift;
   d["klang"] = cfg.klang;
+  d["melodie"] = cfg.melodie;
+  d["cd_name"] = cfg.cdName;
+  d["cd_tag"] = cfg.cdTag;
+  d["news"] = cfg.news;
+  d["wetter_ort"] = cfg.wetterOrt;
+  if (wetterGueltig()) d["temp"] = wTemp;
+  d["serie"] = serieAktuell();
   d["drehen"] = cfg.drehen;
   d["wlan"] = WiFi.SSID();
   d["video"] = videoVorhanden();
@@ -517,7 +566,7 @@ void statusSenden() {
   d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
-  char buf[2400];  // MQTT-Puffer ist 2560 (inkl. Thema); mit 8 WLANs und 8 Weckern bis ~1,7 KB
+  static char buf[3000];  // MQTT-Puffer ist 3200 (inkl. Thema); mit 8 WLANs, 8 Weckern und Melodie bis ~2,3 KB
   size_t n = serializeJson(d, buf, sizeof(buf));
   if (n >= sizeof(buf) - 1) logf("Status zu gross (%u Bytes)\n", (unsigned)measureJson(d));
   mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
@@ -890,6 +939,16 @@ void configEmpfangen(JsonObject c) {
   if (c["uhr_schrift"].is<const char*>()) neu.uhrSchrift = c["uhr_schrift"].as<const char*>();
   bool klangProbe = false;
   if (c["klang"].is<const char*>()) { neu.klang = c["klang"].as<const char*>(); klangProbe = true; }
+  if (c["melodie"].is<const char*>()) { neu.melodie = String(c["melodie"].as<const char*>()).substring(0, 400); klangProbe = true; }
+  if (c["cd_name"].is<const char*>()) neu.cdName = String(c["cd_name"].as<const char*>()).substring(0, 40);
+  if (c["cd_tag"].is<uint32_t>()) neu.cdTag = c["cd_tag"];
+  if (c["news"].is<int>()) neu.news = constrain(c["news"].as<int>(), 0, 1440);
+  if (c["wetter_ort"].is<const char*>()) {
+    neu.wetterOrt = String(c["wetter_ort"].as<const char*>()).substring(0, 40);
+    neu.wetterLat = constrain(c["wetter_lat"] | 0.0f, -90.0f, 90.0f);
+    neu.wetterLon = constrain(c["wetter_lon"] | 0.0f, -180.0f, 180.0f);
+    wetterNaechste = millis();
+  }
   bool drehNeu = false;
   if (c["drehen"].is<int>()) { int g = ((c["drehen"].as<int>() / 90) % 4 + 4) % 4 * 90; drehNeu = g != cfg.drehen; neu.drehen = g; }
   if (c["schnell"].is<const char*>()) neu.schnell = String(c["schnell"].as<const char*>()).substring(0, 40);
@@ -972,9 +1031,10 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["wlan_wechseln"].is<const char*>()) wlanWechseln(d["wlan_wechseln"].as<const char*>());
   else if (d["termin_loeschen"] | false) terminSetzen(0);
   else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
-  else if (d["test_nachricht"] | false) benachrichtigen("Test von der Zocken-Lampe " + cfg.name);
+  else if (d["test_nachricht"] | false) benachrichtigen("Test von der Bockborne-Lampe " + cfg.name);
   else if (d["video_start"].is<JsonObject>() || d["video_ende"].is<bool>() || d["video_weg"].is<bool>()) videoBefehl(d);
   else if (d["wecker"].is<JsonArray>() || d["wecker_jetzt"].is<bool>() || d["wecker_stopp"].is<bool>()) weckerBefehl(d);
+  else if (d["spiele"].is<bool>() || d["news_jetzt"].is<bool>() || d["serie_feier"].is<bool>()) extrasBefehl(d);
   else if (d["log"].is<bool>()) { fernLog = d["log"]; logf("Fern-Log %s, v%s\n", fernLog ? "an" : "aus", FW_VERSION); }
 }
 
@@ -1254,14 +1314,14 @@ void wlanWechseln(const String& ssid) {
 void wlanEinrichten(bool erzwingen) {
   if (!erzwingen && wlanBekanntVerbinden()) return;  // ein gespeichertes WLAN ist da
   WiFiManager wm;
-  wm.setTitle("Zocken-Lampe");
+  wm.setTitle("Bockborne");
   wm.setConnectTimeout(20);
   wm.setConfigPortalTimeout(300);  // nach 5 Min ohne Eingabe neu starten und nochmal versuchen
 
   char nr[4], port[8];
   snprintf(nr, sizeof(nr), "%d", cfg.nr);
   snprintf(port, sizeof(port), "%d", cfg.port);
-  WiFiManagerParameter pKopf("<hr><h3>Zocken-Lampe</h3>");
+  WiFiManagerParameter pKopf("<hr><h3>Bockborne</h3>");
   WiFiManagerParameter pNr("nr", "Lampen-Nr. (1 = du, 2 = dein Freund)", nr, 3);
   WiFiManagerParameter pName("name", "Dein Name", cfg.name.c_str(), 24);
   WiFiManagerParameter pPartner("partner", "Name des anderen", cfg.partner.c_str(), 24);
@@ -1284,7 +1344,7 @@ void wlanEinrichten(bool erzwingen) {
   });
 
   static char ap[24];
-  snprintf(ap, sizeof(ap), "Zocken-Lampe-%d", cfg.nr);
+  snprintf(ap, sizeof(ap), "Bockborne-%d", cfg.nr);
   wm.setAPCallback([](WiFiManager*) {
     tft.fillScreen(0x780F);
     textMitte("Einrichten", 26, 3);
@@ -1323,7 +1383,7 @@ int knopf() {
 // ---------- Start ----------
 void setup() {
   Serial.begin(115200);
-  Serial.println("=== ZOCKEN-LAMPE v" FW_VERSION " ===");
+  Serial.println("=== BOCKBORNE v" FW_VERSION " ===");
   bildspeicherHolen();
   ledcAttach(PIN_BL, 20000, 8);  // Display-Licht dimmbar (20 kHz: kein Pfeifen, kein Flackern)
   ledcWrite(PIN_BL, 255);
@@ -1359,8 +1419,9 @@ void setup() {
   }
 
   tft.fillScreen(ST77XX_BLACK);
-  textMitte("Zocken-Lampe", 70, 2);
-  textMitte("v" FW_VERSION, 100, 2, 0x8410);
+  textMitte("Bockborne", 56, 4, ST77XX_RED);
+  textMitte("Die Jagd ruft", 94, 1);
+  textMitte("v" FW_VERSION, 112, 1, 0x8410);
   textUmbruch("Knopf 5 s halten = neu einrichten", 170, 1, 2);
   uint32_t t0 = millis();
   while (digitalRead(PIN_BTN) == LOW && millis() - t0 < 5000) delay(20);
@@ -1386,7 +1447,7 @@ void setup() {
   mqtt.setClient(cfg.tls ? (Client&)netTls : (Client&)netPlain);
   mqtt.setServer(cfg.host.c_str(), cfg.port);
   mqtt.setCallback(mqttEmpfang);
-  mqtt.setBufferSize(2560);  // Status mit WLANs und Weckern
+  mqtt.setBufferSize(3200);  // Status mit WLANs, Weckern und Melodie
   mqtt.setKeepAlive(60);
   logf("lampe%d -> lampe%d, Server %s:%d\n", cfg.nr, cfg.pnr, cfg.host.c_str(), cfg.port);
   prefs.begin("sys", false);
@@ -1544,7 +1605,11 @@ void loop() {
     case WECKER:
       weckerSchleife(k);
       break;
+    case NEWS:
+      newsSchleife(k);
+      break;
   }
+  extrasSchleife();
   ringAktualisieren();
   dcSchleife();
   if (modus == RUHE) ruheAnimieren();

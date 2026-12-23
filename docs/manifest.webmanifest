@@ -1,7 +1,7 @@
 {
-  "name": "Zocken-Lampe",
-  "short_name": "Zocken-Lampe",
-  "description": "Bock zu zocken? Nachrichten und Animationen an die Zocken-Lampe schicken.",
+  "name": "Bockborne",
+  "short_name": "Bockborne",
+  "description": "Bock zu zocken? Nachrichten und Animationen an die Bockborne-Lampe schicken.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

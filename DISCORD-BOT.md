@@ -33,7 +33,7 @@ Stand: Dezember 2026. Noch nicht gebaut, nur geprüft.
 Das musst du selbst machen, weil es dein Discord-Konto ist.
 
 1. https://discord.com/developers/applications öffnen und mit deinem Discord-Konto anmelden.
-2. Oben rechts **New Application** → Name z. B. `Zocken-Lampe` → Bedingungen bestätigen → **Create**.
+2. Oben rechts **New Application** → Name z. B. `Bockborne` → Bedingungen bestätigen → **Create**.
 3. Links auf **Bot** klicken.
    - **Reset Token** → **Yes, do it!** → das Token **kopieren und sicher aufheben** (z. B. Passwort-Manager). Es wird nur einmal angezeigt. Nicht in Chats oder auf GitHub posten.
    - Weiter unten bei **Privileged Gateway Intents**: **Presence Intent** und **Server Members Intent** einschalten → **Save Changes**.

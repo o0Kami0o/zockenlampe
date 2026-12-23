@@ -453,14 +453,9 @@ void hdRuheText(GFXcanvas8& c, uint32_t t, const String& name, const String& zei
     snprintf(datum, sizeof(datum), "%s, %d. %s", HD_TAG[tt.tm_wday], tt.tm_mday, HD_MONAT[tt.tm_mon]);
     hdText(c, HD_TEXT, datum, -1, 146, R_GOLD);
   }
-  if (termin > 0) {
-    time_t tz = termin;
-    struct tm z;
-    localtime_r(&tz, &z);
-    char b[40];
-    snprintf(b, sizeof(b), "Die Jagd beginnt um %02d:%02d", z.tm_hour, z.tm_min);
-    hdText(c, HD_TEXT, b, -1, 170, R_BLUTHELL);
-  }
+  String zusatz;
+  uint8_t zf;
+  if (zusatzZeile(t, zusatz, zf)) hdText(c, HD_TEXT, zusatz.c_str(), -1, 170, zf);
   String fuss;
   uint8_t ff = FB(204, 204, 204);
   if (!mqtt.connected()) { fuss = "keine Verbindung"; ff = R_BLUTHELL; }

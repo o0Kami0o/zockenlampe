@@ -147,6 +147,7 @@ const int PIXEL_SZENEN = 10;
 int szeneJetzt() {
   for (int i = 0; i < SZENEN_ANZAHL; i++) if (cfg.hg == SZENEN[i]) return i;
   struct tm t;
+  if (cfg.hg == "wetter") return wetterSzene();
   if (cfg.hg == "zufall" && getLocalTime(&t, 0)) return t.tm_yday % PIXEL_SZENEN;
   return 0;
 }
@@ -621,15 +622,10 @@ void ruheMalen(uint32_t t) {
     schrift(c, datum, yDatum, 2, FB(204, 204, 255), -1);
   }
 
-  // Zock-Termin
-  if (termin > 0) {
-    time_t tz = termin;
-    struct tm z;
-    localtime_r(&tz, &z);
-    char b[40];
-    snprintf(b, sizeof(b), "%02d:%02d zocken!", z.tm_hour, z.tm_min);
-    schrift(c, b, yTermin, 2, FB(255, 204, 0), -1);
-  }
+  // Zock-Termin, Countdown, Wetter und Serie im Wechsel (extras.h)
+  String zusatz;
+  uint8_t zf;
+  if (zusatzZeile(t, zusatz, zf)) schrift(c, zusatz, yTermin, 2, zf, -1);
 
   // Fuss
   if (!mqtt.connected()) schrift(c, "keine Verbindung", 228, 1, FB(255, 102, 102), -1);
@@ -745,7 +741,7 @@ void ruheAnimieren() {
   letztesBild = t;
   if (!leinwandHolen()) {
     static uint32_t einfach = 0;
-    if (t - einfach > 30000) { einfach = t; ruheEinfach(); }
+    if (t - einfach > 30000) { einfach = t; ruheEinfach(); bildspeicherHolen(); }  // beim naechsten Mal evtl. wieder Platz
     return;
   }
   fuellStart();   // waehrend des Malens Fuelldaten schicken, damit die Last gleichmaessig bleibt
@@ -753,3 +749,5 @@ void ruheAnimieren() {
   fuellStopp();
   leinwandZeigen();
 }
+
+#include "extras.h"  // Serie, Countdown, Wetter, Spiele-News

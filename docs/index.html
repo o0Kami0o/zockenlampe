@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zocken-Lampe</title>
+<title>Bockborne</title>
 <meta name="theme-color" content="#14122b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="kopf">
-  <h1>ZOCKEN<span>-</span>LAMPE</h1>
+  <h1>BOCK<span>BORNE</span></h1>
   <p class="status-zeile" id="verbindung" role="status">Nicht verbunden</p>
 </header>
 
@@ -168,6 +168,17 @@
           <p class="hinweis oben">Klang bei neuen Nachrichten (die Lampe spielt ihn beim Auswählen einmal vor)</p>
           <div class="chips" id="klang-chips" role="radiogroup" aria-label="Klang"></div>
         </div>
+        <div id="eigen-feld" hidden>
+          <h3>Eigenen Ton bauen</h3>
+          <p class="hinweis" id="eigen-info" aria-live="polite"></p>
+          <div class="tasten" id="eigen-tasten" role="group" aria-label="Tasten"></div>
+          <div class="reihe">
+            <button type="button" class="klein" id="eigen-hoeren">Anhören</button>
+            <button type="button" class="klein" id="eigen-weg">Neu anfangen</button>
+          </div>
+          <button type="button" id="eigen-senden">Auf die Lampe</button>
+          <p class="hinweis">Klingt bei „Bock zu zocken?“. Die anderen Meldungen klingen dann wie bei Standard.</p>
+        </div>
       </section>
 
       <section aria-labelledby="h-wlan" id="wlan-feld" hidden>
@@ -181,6 +192,38 @@
           <button type="submit" class="klein">WLAN speichern</button>
         </form>
         <p class="hinweis">Das Passwort geht nur an die Lampe und wird in der App nicht gespeichert.</p>
+      </section>
+
+      <section aria-labelledby="h-spiele" id="spiele-feld" hidden>
+        <h2 id="h-spiele">Release-Countdown und Spiele-News</h2>
+        <p id="cd-aktiv"></p>
+        <button type="button" class="klein" id="cd-weg" hidden>Countdown löschen</button>
+        <form class="formular" id="cd-form">
+          <label>Spiel <input id="cd-name" maxlength="40" required autocomplete="off"></label>
+          <label>Erscheint am <input type="date" id="cd-datum" required></label>
+          <button type="submit">Countdown starten</button>
+        </form>
+        <h3>Spiele-News auf der Lampe</h3>
+        <p class="hinweis">Zeigt 20 Sekunden lang ein kommendes Spiel mit Bild. Knopf lang drücken = Countdown dafür. Nachts ist Ruhe.</p>
+        <div class="chips" id="news-chips" role="radiogroup" aria-label="Spiele-News"></div>
+        <div class="reihe">
+          <button type="button" class="klein" id="news-jetzt">Jetzt zeigen</button>
+          <button type="button" class="klein" id="news-laden">Liste ansehen</button>
+        </div>
+        <ul class="news-liste" id="news-liste" aria-live="polite"></ul>
+        <p class="hinweis">Die Liste kommt aus dem Steam-Shop. Reine PS5-Spiele fehlen dort, die kannst du oben von Hand eintragen.</p>
+      </section>
+
+      <section aria-labelledby="h-wetter" id="wetter-feld" hidden>
+        <h2 id="h-wetter">Wetter</h2>
+        <p id="wetter-aktiv"></p>
+        <form class="zeile" id="wetter-form">
+          <input id="wetter-ort" aria-label="Ort" placeholder="Ort suchen" minlength="2" maxlength="40" required autocomplete="off">
+          <button type="submit">Suchen</button>
+        </form>
+        <div class="chips" id="wetter-orte" aria-live="polite"></div>
+        <button type="button" class="klein" id="wetter-weg" hidden>Wetter ausschalten</button>
+        <p class="hinweis">Wetterdaten von <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Übertragen wird nur der ungefähre Ort.</p>
       </section>
 
       <section aria-labelledby="h-wecker" id="wecker-feld" hidden>

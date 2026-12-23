@@ -1,4 +1,4 @@
-// Zocken-Lampe Web-App: spricht direkt mit dem MQTT-Server (WebSocket, TLS).
+// Bockborne Web-App: spricht direkt mit dem MQTT-Server (WebSocket, TLS).
 // Kein eigener Server noetig; die Seite liegt kostenlos auf GitHub Pages.
 "use strict";
 
@@ -50,6 +50,7 @@ const HINTERGRUENDE = [
   ["drachenburg", "Drachenburg (Souls-Stil)"],
   ["neonbucht", "Neonbucht (GTA-Stil)"],
   ["atom", "Atom-Alarm"],
+  ["wetter", "Passend zum Wetter"],
   ["zufall", "Jeden Tag anders"],
 ];
 // Klang der Benachrichtigungen (ab Firmware 1.10.0)
@@ -58,6 +59,7 @@ const KLAENGE = [
   ["retro", "Retro"],
   ["sanft", "Sanft"],
   ["nuke", "Atom-Alarm"],
+  ["eigen", "Eigener Ton"],
 ];
 const UHREN = [
   ["gross", "Große Uhr"],
@@ -312,7 +314,8 @@ function wocheZeigen() {
   const w = lampen[ich()].woche || {};
   const box = $("#woche");
   box.textContent = "";
-  for (const [zahl, text] of [[(w.anfragen || 0) + (w.bekommen || 0), "Mal Bock"], [w.zusagen || 0, "Mal dabei"], [w.animationen || 0, "Animationen"]]) {
+  for (const [zahl, text] of [[(w.anfragen || 0) + (w.bekommen || 0), "Mal Bock"], [w.zusagen || 0, "Mal dabei"], [w.animationen || 0, "Animationen"],
+    ...(lampen[ich()].serie === undefined ? [] : [[lampen[ich()].serie, "Wochen Serie"]])]) {
     const div = document.createElement("div");
     const b = document.createElement("b");
     b.textContent = zahl;
@@ -444,7 +447,9 @@ function fernbedienungFuellen() {
   wlanZeigen(n, l);
   auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
-  auswahlKnoepfe($("#hgs"), HINTERGRUENDE, l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
+  // Hintergruende, die eine aeltere Firmware nicht kennt (sie zeigt dann Sterne), gar nicht erst anbieten
+  const kennt = (hg) => (hg !== "atom" || l.klang !== undefined) && (hg !== "wetter" || l.wetter_ort !== undefined);
+  auswahlKnoepfe($("#hgs"), HINTERGRUENDE.filter(([w]) => kennt(w)), l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   $("#video-feld").hidden = l.video === undefined;
   auswahlKnoepfe($("#hgs-video"), l.video ? [["video", "Eigenes Bild/Video"]] : [], l.hg || "sterne", (w, t) => config(n, { hg: w }, `Hintergrund: ${t}`), true);
   $("#video-weg").hidden = !l.video;
@@ -453,6 +458,7 @@ function fernbedienungFuellen() {
   $("#uhr-schrift-feld").hidden = l.uhr_schrift === undefined;
   auswahlKnoepfe($("#uhr-schrift-chips"), UHR_SCHRIFTEN, l.uhr_schrift || "pixel", (w, t) => config(n, { uhr_schrift: w }, `Uhr-Schrift: ${t}`));
   weckerZeigen(n, l);
+  extrasZeigen(n, l);
   // Drehen gibt es erst ab Firmware 1.5.3; aeltere Lampen melden kein "drehen"
   $("#dreh-feld").hidden = l.drehen === undefined;
   auswahlKnoepfe($("#dreh-chips"), DREHUNGEN, String(l.drehen ?? 0), (w, t) => config(n, { drehen: Number(w) }, `Display: ${t}`));
@@ -467,7 +473,7 @@ function fernbedienungFuellen() {
   $("#ton").checked = l.ton ?? true;
   $("#ton_nacht").checked = l.ton_nacht ?? true;
   $("#klang-feld").hidden = l.klang === undefined;
-  auswahlKnoepfe($("#klang-chips"), KLAENGE, l.klang || "standard", (w, t) => config(n, { klang: w }, `Klang: ${t} (die Lampe spielt ihn einmal vor)`));
+  auswahlKnoepfe($("#klang-chips"), KLAENGE.filter(([w]) => w !== "eigen" || l.melodie), l.klang || "standard", (w, t) => config(n, { klang: w }, `Klang: ${t} (die Lampe spielt ihn einmal vor)`));
   prozentTexte();
   // Namen-Formular
   const f = $("#namen-form");
@@ -1091,3 +1097,148 @@ function weckerZeigen(n, l) {
 }
 $("#wecker-test").addEventListener("click", () => { if (befehl(ziel(), { wecker_jetzt: true })) toast("Wecker klingelt jetzt"); });
 $("#wecker-stopp").addEventListener("click", () => { if (befehl(ziel(), { wecker_stopp: true })) toast("Wecker aus"); });
+
+// ---------- Release-Countdown, Spiele-News und Wetter (ab Firmware 1.11.0) ----------
+const NEWS_TAKT = [["0", "Aus"], ["15", "Alle 15 Min"], ["30", "Alle 30 Min"], ["60", "Jede Stunde"], ["180", "Alle 3 Std"]];
+const tagZahl = (iso) => Number(iso.replaceAll("-", ""));  // "2027-01-14" -> 20270114
+const tagIso = (z) => String(z).replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3");
+const tagText = (z) => tagIso(z).split("-").reverse().join(".");
+function tageBis(z) {
+  const [j, m, t] = tagIso(z).split("-").map(Number), h = new Date();
+  return Math.round((Date.UTC(j, m - 1, t) - Date.UTC(h.getFullYear(), h.getMonth(), h.getDate())) / 864e5);
+}
+const inTagen = (t) => (t < 0 ? "schon erschienen" : t === 0 ? "heute" : t === 1 ? "morgen" : `in ${t} Tagen`);
+function countdownSetzen(name, tag) {
+  config(ziel(), { cd_name: name, cd_tag: tag }, name ? `Countdown: ${name}` : "Countdown gelöscht");
+}
+function extrasZeigen(n, l) {
+  $("#spiele-feld").hidden = $("#wetter-feld").hidden = $("#eigen-feld").hidden = l.news === undefined;
+  if (l.news === undefined) return;
+  $("#cd-aktiv").textContent = l.cd_name ? `${l.cd_name}: ${tagText(l.cd_tag)}, ${inTagen(tageBis(l.cd_tag))}` : "Noch kein Countdown eingestellt";
+  $("#cd-weg").hidden = !l.cd_name;
+  auswahlKnoepfe($("#news-chips"), NEWS_TAKT, String(l.news), (w, t) => config(n, { news: Number(w) }, `Spiele-News: ${t}`));
+  $("#wetter-aktiv").textContent = l.wetter_ort ? `${l.wetter_ort}${l.temp === undefined ? "" : `: ${l.temp} °C`}` : "Noch kein Ort eingestellt";
+  $("#wetter-weg").hidden = !l.wetter_ort;
+}
+$("#cd-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  countdownSetzen($("#cd-name").value.trim(), tagZahl($("#cd-datum").value));
+  e.target.reset();
+});
+$("#cd-weg").addEventListener("click", () => countdownSetzen("", 0));
+$("#news-jetzt").addEventListener("click", () => { if (befehl(ziel(), { news_jetzt: true })) toast("Die Lampe zeigt gleich ein Spiel"); });
+$("#news-laden").addEventListener("click", async (e) => {
+  const n = ziel(), knopf = e.currentTarget, box = $("#news-liste");
+  if (!befehl(n, { spiele: true })) return;
+  knopf.disabled = true;
+  box.textContent = "Die Lampe holt die Liste ...";
+  const r = await warteAntwort(n, 40000);
+  knopf.disabled = false;
+  box.textContent = "";
+  if (!r?.spiele?.length) { box.textContent = r ? "Gerade keine Spiele gefunden." : "Die Lampe antwortet nicht."; return; }
+  for (const s of r.spiele) {
+    const li = document.createElement("li"), bild = document.createElement("img"), text = document.createElement("span"), b = document.createElement("button");
+    if (/^[\w/.-]+\.jpg$/.test(s.b)) bild.src = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${s.b}`;
+    bild.alt = "";
+    bild.loading = "lazy";
+    text.textContent = `${s.t}, ${tagText(s.d)} (${inTagen(tageBis(s.d))})`;
+    b.type = "button";
+    b.className = "klein";
+    b.textContent = "Countdown";
+    b.setAttribute("aria-label", `Countdown für ${s.t}`);
+    b.addEventListener("click", () => countdownSetzen(s.t, s.d));
+    li.append(bild, text, b);
+    box.append(li);
+  }
+});
+$("#wetter-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const box = $("#wetter-orte");
+  box.textContent = "Suche ...";
+  let orte;
+  try {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=5&language=de&name=${encodeURIComponent($("#wetter-ort").value.trim())}`);
+    if (!r.ok) throw new Error(r.status);
+    orte = (await r.json()).results || [];
+  } catch { box.textContent = "Die Ortssuche ist gerade nicht erreichbar."; return; }
+  box.textContent = orte.length ? "" : "Keinen Ort gefunden.";
+  for (const o of orte) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = [o.name, o.admin1, o.country].filter(Boolean).join(", ");
+    b.addEventListener("click", () => {
+      // auf eine Nachkommastelle gerundet (rund 10 km): reicht fuers Wetter und verraet keine Adresse
+      config(ziel(), { wetter_ort: o.name.slice(0, 40), wetter_lat: +o.latitude.toFixed(1), wetter_lon: +o.longitude.toFixed(1) }, `Wetter für ${o.name}`);
+      box.textContent = "";
+      $("#wetter-ort").value = "";
+    });
+    box.append(b);
+  }
+});
+$("#wetter-weg").addEventListener("click", () => config(ziel(), { wetter_ort: "" }, "Wetter aus"));
+
+// ---------- Eigener Klingelton: Tasten antippen, gehaltene Zeit = Laenge des Tons ----------
+const TASTEN = [["C", 1047], ["D", 1175], ["E", 1319], ["F", 1397], ["G", 1568], ["A", 1760], ["H", 1976], ["C", 2093],
+  ["C", 523], ["D", 587], ["E", 659], ["F", 698], ["G", 784], ["A", 880], ["H", 988], ["C", 1047]];
+let tonfolge = [], tonEnde = 0;  // tonfolge: [Hz, ms], Hz 0 = Pause
+const tonLaenge = (f) => f.reduce((s, [, ms]) => s + ms, 0);
+function tonStart(hz, wann, bis) {
+  audio ||= new AudioContext();
+  audio.resume();
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = "square";
+  o.frequency.value = hz;
+  g.gain.value = 0.06;
+  o.connect(g).connect(audio.destination);
+  o.start(wann);
+  if (bis) o.stop(bis);
+  return o;
+}
+function tonfolgeZeigen() {
+  const toene = tonfolge.filter(([hz]) => hz).length;
+  $("#eigen-info").textContent = toene ? `${toene} Töne, ${(tonLaenge(tonfolge) / 1000).toFixed(1)} von 7 Sekunden` : "Tippe eine Melodie. Wie lange du eine Taste hältst, so lange klingt der Ton.";
+  $("#eigen-senden").disabled = $("#eigen-weg").disabled = !toene;
+}
+TASTEN.forEach(([name, hz], i) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = name;
+  b.setAttribute("aria-label", `${name} ${i < 8 ? "hoch" : "tief"}`);
+  let o = null, seit = 0;
+  const an = () => {
+    if (o || tonfolge.length >= 40 || tonLaenge(tonfolge) >= 7000) return;
+    seit = performance.now();
+    if (tonfolge.length && seit - tonEnde > 40) tonfolge.push([0, Math.round(Math.min(1000, seit - tonEnde))]);
+    o = tonStart(hz);
+  };
+  const aus = () => {
+    if (!o) return;
+    o.stop();
+    o = null;
+    tonEnde = performance.now();
+    tonfolge.push([hz, Math.round(Math.max(60, Math.min(1500, tonEnde - seit)))]);
+    tonfolgeZeigen();
+  };
+  b.addEventListener("pointerdown", an);
+  for (const ev of ["pointerup", "pointerleave", "pointercancel", "blur"]) b.addEventListener(ev, aus);
+  b.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); an(); } });
+  b.addEventListener("keyup", aus);
+  $("#eigen-tasten").append(b);
+});
+$("#eigen-hoeren").addEventListener("click", () => {
+  const z = (lampen[ziel()].melodie || "").split(",").map(Number);
+  const f = tonfolge.length ? tonfolge : z.length > 1 ? Array.from({ length: z.length / 2 }, (_, i) => [z[2 * i], z[2 * i + 1] + 20]) : [];
+  if (!f.length) { toast("Noch keine Melodie"); return; }
+  audio ||= new AudioContext();
+  let t = audio.currentTime + 0.05;
+  for (const [hz, ms] of f) { if (hz) tonStart(hz, t, t + ms / 1000 - 0.02); t += ms / 1000; }
+});
+$("#eigen-weg").addEventListener("click", () => { tonfolge = []; tonfolgeZeigen(); });
+$("#eigen-senden").addEventListener("click", () => {
+  // die Lampe macht nach jedem Ton selbst 20 ms Pause
+  const melodie = tonfolge.map(([hz, ms]) => `${hz},${Math.max(20, ms - 20)}`).join(",");
+  config(ziel(), { melodie, klang: "eigen" }, "Dein Ton ist auf der Lampe");
+  tonfolge = [];
+  tonfolgeZeigen();
+});
+tonfolgeZeigen();

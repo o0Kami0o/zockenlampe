@@ -142,7 +142,7 @@ output { color: var(--text); font-weight: 600; }
 .hg[data-hg="neonbucht"] i { background: radial-gradient(circle at 50% 62%, #ffe15a 0 18%, #ff5a8c 19% 24%, transparent 25%) 0 0/100% 62% no-repeat, linear-gradient(transparent 62%, #140a32 62%), linear-gradient(#26084a, #ff5f78); }
 .hg[data-hg="zufall"] i { background: conic-gradient(from 45deg, #28165a 0 16%, #96326e 0 33%, #ff5a82 0 50%, #005a96 0 66%, #374155 0 83%, #dc3714 0); }
 
-.woche { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; text-align: center; }
+.woche { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.4rem, 1fr)); gap: .5rem; text-align: center; }
 .woche div { background: var(--panel-2); padding: .6rem .3rem; }
 .woche b { display: block; font-size: 1.6rem; color: var(--gold); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .woche small { color: var(--muted); font-size: .78rem; }
@@ -205,3 +205,16 @@ dialog h1 { font-size: 1.1rem; margin-bottom: 1rem; }
 .tage button[aria-pressed="false"] { opacity: .45; }
 .wecker-handy ol { padding-left: 1.2rem; display: grid; gap: .4rem; font-size: .9rem; }
 .wecker-handy code { overflow-wrap: anywhere; }
+
+section h3 { margin: 1.2rem 0 .3rem; font-size: 1rem; }
+.tasten { display: grid; grid-template-columns: repeat(8, 1fr); gap: .3rem; margin: .5rem 0; }
+.tasten button { min-width: 0; min-height: 3rem; padding: 0; touch-action: none; user-select: none; }
+.tasten button:active { border-color: var(--gold); color: var(--gold); }
+.news-liste { list-style: none; padding: 0; margin: .8rem 0 0; display: grid; gap: .7rem; }
+.news-liste li { display: grid; grid-template-columns: 116px 1fr; gap: .4rem .7rem; align-items: center; }
+.news-liste img { width: 116px; aspect-ratio: 231/87; grid-row: span 2; background: var(--line); }
+#wetter-orte { margin: .6rem 0; }
+.hg[data-hg="wetter"] i { background: radial-gradient(circle at 30% 35%, #ffd23f 0 16%, transparent 17%), radial-gradient(ellipse at 62% 58%, #dfe6ff 0 26%, transparent 27%), linear-gradient(#3f7fd6, #9cc6ff); }
+#eigen-senden { margin-top: .6rem; width: 100%; }
+#cd-form { margin-top: .9rem; }
+#news-chips { margin-top: .5rem; }
