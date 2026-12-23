@@ -20,9 +20,9 @@ void weckerAusJson(JsonArray a) {
   weckerAnzahl = 0;
   for (JsonObject o : a) {
     if (weckerAnzahl >= WECKER_MAX) break;
-    int h, m;
-    if (sscanf(o["z"] | "", "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) continue;
-    wecker[weckerAnzahl++] = {(uint8_t)h, (uint8_t)m, (uint8_t)((o["t"] | 0) & 127), o["a"] | true};
+    int z[2];
+    if (!hhmmLesen(o["z"] | "", z)) continue;
+    wecker[weckerAnzahl++] = {(uint8_t)z[0], (uint8_t)z[1], (uint8_t)((o["t"] | 0) & 127), o["a"] | true};
   }
 }
 void weckerJson(JsonArray a) {

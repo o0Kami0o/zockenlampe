@@ -280,7 +280,6 @@ function quantisieren(d, pal) {
   }
   return idx;
 }
-const rgb565 = ([r, g, b]) => ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
 const hex = (arr, n = 24) => { let s = ""; for (let i = 0; i < arr.length; i++) s += (i % n ? "" : "\n  ") + arr[i] + ","; return s; };
 
 // ---------- Schriften: 2 Bit Deckkraft je Pixel ----------
@@ -326,7 +325,6 @@ async function los() {
   const vorschau = [];
   for (const [name, bild] of [["HD_BLUTMOND", blutmond()], ["HD_GASSE", gasse()]]) {
     const d = klein(bild), pal = medianCut(d, BILDFARBEN), idx = quantisieren(d, pal);
-    out += `const uint16_t ${name}_PAL[${BILDFARBEN}] PROGMEM = {${hex(pal.map(rgb565), 16)}\n};\n`;
     out += `const uint8_t ${name}_PAL_RGB[${BILDFARBEN * 3}] PROGMEM = {${hex(pal.flat(), 30)}\n};\n`;
     out += `const uint8_t ${name}_PIX[${W * W}] PROGMEM = {${hex(idx, 40)}\n};\n\n`;
     const v = document.createElement("canvas"); v.width = v.height = W;

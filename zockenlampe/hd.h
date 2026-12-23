@@ -38,8 +38,8 @@ void lutBauen(uint8_t* lut, int r, int g, int b, int anteil, int helligkeit = 25
 }
 
 // Kleiner Speicher fuer Kantenglaettung der Schrift: Hintergrund + Schriftfarbe + Deckkraft -> Farbe
-uint32_t mischSchluessel[512];
-uint8_t mischWert[512];
+uint16_t mischSchluessel[2][256];  // je Anteil: Hintergrund | Farbe << 8; geleert passt 0 + 0 = 0 schon
+uint8_t mischWert[2][256];
 void palFarbe(uint8_t i, int& r, int& g, int& b) {  // Farbe eines Index aus der aktuellen Palette
   uint16_t p = PAL[i];
   r = (p >> 11) * 255 / 31; g = ((p >> 5) & 63) * 255 / 63; b = (p & 31) * 255 / 31;
@@ -56,17 +56,15 @@ uint8_t mischen(uint8_t bg, uint8_t fg, int a) {  // a = 1 oder 2 (von 3)
     palFarbe(bg, r1, g1, b1); palFarbe(fg, r2, g2, b2);
     return FB((r1 * (3 - a) + r2 * a) / 3, (g1 * (3 - a) + g2 * a) / 3, (b1 * (3 - a) + b2 * a) / 3);
   }
-  uint32_t k = bg | (fg << 8) | (a << 16), h = (bg * 7 + fg * 13 + a * 101) & 511;
-  if (mischSchluessel[h] == k + 1) return mischWert[h];
+  uint16_t k = bg | fg << 8;
+  uint8_t h = bg * 7 + fg * 13;
+  if (mischSchluessel[a - 1][h] == k) return mischWert[a - 1][h];
   uint8_t w = naechste((palRGB[bg][0] * (3 - a) + palRGB[fg][0] * a) / 3, (palRGB[bg][1] * (3 - a) + palRGB[fg][1] * a) / 3,
                        (palRGB[bg][2] * (3 - a) + palRGB[fg][2] * a) / 3, 0, 256);
-  mischSchluessel[h] = k + 1;
-  mischWert[h] = w;
+  mischSchluessel[a - 1][h] = k;
+  mischWert[a - 1][h] = w;
   return w;
 }
-
-struct HdBild { const uint16_t* pal; const uint8_t* rgb; const uint8_t* pix; };
-const HdBild HD_BILDER[] = {{HD_BLUTMOND_PAL, HD_BLUTMOND_PAL_RGB, HD_BLUTMOND_PIX}, {HD_GASSE_PAL, HD_GASSE_PAL_RGB, HD_GASSE_PIX}};
 
 // Palette aus 224 RGB-Farben (Bild oder Video) + festen Farben laden; nr merkt, was geladen ist
 void hdPaletteLaden(const uint8_t* rgb, int nr) {
@@ -86,10 +84,11 @@ void hdPaletteLaden(const uint8_t* rgb, int nr) {
   lutBauen(lutBlitz, 225, 225, 255, 140);
   lutBauen(lutRegen, 190, 190, 215, 60);
   memset(mischSchluessel, 0, sizeof(mischSchluessel));
+  memset(mischWert, 0, sizeof(mischWert));
   hdBildNr = nr;
   hdAktiv = true;
 }
-void hdPalette(int nr) { hdPaletteLaden(HD_BILDER[nr].rgb, nr); }
+void hdPalette(int nr) { hdPaletteLaden(nr ? HD_GASSE_PAL_RGB : HD_BLUTMOND_PAL_RGB, nr); }
 
 // ---------- Zeichenhilfen ----------
 inline void px(GFXcanvas8& c, int x, int y, uint8_t f) {

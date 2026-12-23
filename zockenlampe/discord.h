@@ -219,7 +219,6 @@ void dcNachrichtLesen() {
   }
   char rest[64];
   while (r.rest && r.readBytes(rest, sizeof(rest))) {}
-  if (!dcNetz) return;
 }
 
 String dcZeile() {

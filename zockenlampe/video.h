@@ -26,18 +26,11 @@ bool fsStart() {
 }
 bool videoVorhanden() { return fsBereit && LittleFS.exists(VIDEO_DATEI); }
 
-void videoAntwort(JsonDocument& d) {
-  char b[400];
-  serializeJson(d, b, sizeof(b));
-  String t = tLog;
-  t.replace("/log", "/antwort");
-  mqtt.publish(t.c_str(), b);
-}
 void videoAntwort(const char* zustand, const char* grund = nullptr) {
   JsonDocument d;
   d["video"] = zustand;
   if (grund) d["grund"] = grund;
-  videoAntwort(d);
+  jsonSenden(tAntwort, d);
 }
 
 void videoSchliessen() {
@@ -67,7 +60,7 @@ void videoBefehl(JsonDocument& d) {
     uint32_t stuecke = (videoGroesse + VIDEO_STUECK - 1) / VIDEO_STUECK;
     for (uint32_t i = 0; i < stuecke && fehlt.size() < 60; i++)
       if (!(videoErhalten[i / 8] & (1 << (i % 8)))) fehlt.add(i);
-    if (fehlt.size()) { a["video"] = "fehlt"; videoAntwort(a); return; }
+    if (fehlt.size()) { a["video"] = "fehlt"; jsonSenden(tAntwort, a); return; }
     videoEmpfang.close();
     logf("Video gespeichert\n");
     videoAntwort("fertig");

@@ -67,17 +67,11 @@ void nukeKlang(KlangArt art) {
 
 // Eigene Tonfolge aus der App: "Hz,ms,Hz,ms,..."; insgesamt hoechstens 8 s, damit nichts haengt
 void eigeneMelodie() {
-  int noten[96], n = 0, summe = 0;
-  const char* p = cfg.melodie.c_str();
-  while (*p && n < 96) {
-    int hz, ms, weit = 0;
-    if (sscanf(p, "%d,%d%n", &hz, &ms, &weit) != 2) break;
-    p += weit;
-    if (*p == ',') p++;
-    ms = constrain(ms, 20, 1500);
-    if ((summe += ms + 20) > 8000) break;
-    noten[n++] = hz <= 0 ? 0 : constrain(hz, 100, 5000);
-    noten[n++] = ms;
+  int noten[96], summe = 0, n = zahlenLesen(cfg.melodie.c_str(), ',', noten, 96) & ~1;
+  for (int i = 0; i < n; i += 2) {
+    if (noten[i]) noten[i] = constrain(noten[i], 100, 5000);
+    noten[i + 1] = constrain(noten[i + 1], 20, 1500);
+    if ((summe += noten[i + 1] + 20) > 8000) n = i;
   }
   melodie(noten, n);
 }

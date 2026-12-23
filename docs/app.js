@@ -222,7 +222,6 @@ function verbinden() {
   client.on("message", nachrichtVerarbeiten);
 }
 
-let ersteStatus = true;
 function nachrichtVerarbeiten(topic, buf, paket) {
   const [, lampe, art] = topic.split("/");
   const n = Number(lampe.replace("lampe", ""));

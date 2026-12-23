@@ -70,7 +70,6 @@ sodass die Last gleichmaessig bleibt. Ganz weg bekommt man den Rest mit einem Ko
 | `{"anim":"katze"}` | Animation nur auf dieser Lampe zeigen (zum Ausprobieren) |
 | `{"test_nachricht":true}` | Test-Nachricht an Discord/WhatsApp schicken |
 | `{"termin_loeschen":true}` | ausgemachten Zock-Termin loeschen |
-| `{"test":"..."}` | Fehlersuche am Display, wirkt bis zum Neustart: `fuell` (`"an"`: true/false), `fps` (`"ms"`: Pause zwischen Bildern, 0 = keine), `diff` (`"an"`: nur geaenderte Zeilen), `spi` (`"mhz"`), `bl_hoch`/`bl_pwm` (Licht fest an / gedimmt), `tx` (`"dbm"`: WLAN-Sendeleistung), `bild_stop`/`bild_an`, `wlan_aus` (`"sek"`, danach Neustart) |
 
 Neue Server-Daten (`host`, `port`, `tls`, `user`, `pass`) werden 3 Minuten probiert;
 klappt die Verbindung nicht, gelten wieder die alten. Eine neue Programmversion,

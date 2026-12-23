@@ -4,8 +4,8 @@
 // ---------- Tage bis zu einem Datum (JJJJMMTT) ----------
 const int TAGE_UNBEKANNT = -9999;
 int tageBis(uint32_t tag) {
-  time_t n = time(nullptr);
-  if (tag < 20200101 || n < 1600000000) return TAGE_UNBEKANNT;
+  time_t n = uhrzeit();
+  if (tag < 20200101 || !n) return TAGE_UNBEKANNT;
   struct tm h, z = {};
   localtime_r(&n, &h);
   h.tm_hour = 12; h.tm_min = h.tm_sec = 0; h.tm_isdst = -1;  // mittags rechnen, dann stoert die Zeitumstellung nicht
@@ -147,15 +147,25 @@ String zwischen(const String& z, const char* a, const char* b) {
   int j = z.indexOf(b, i);
   return j < 0 ? String("") : z.substring(i, j);
 }
-// "14 Jan, 2027" -> 20270114, 0 = kein genaues Datum
+// "14 Jan, 2027" oder "Jan 14, 2027" -> 20270114, 0 = kein genaues Datum
 uint32_t steamDatum(const String& s) {
-  int tag = 0, jahr = 0;
-  char mon[4] = "";
-  if (sscanf(s.c_str(), "%d %3[A-Za-z], %d", &tag, mon, &jahr) != 3 && sscanf(s.c_str(), "%3[A-Za-z] %d, %d", mon, &tag, &jahr) != 3) return 0;
   const char* alle = "JanFebMarAprMayJunJulAugSepOctNovDec";
-  const char* p = strlen(mon) == 3 ? strstr(alle, mon) : nullptr;
-  if (!p || (p - alle) % 3 || tag < 1 || tag > 31 || jahr < 2020 || jahr > 2099) return 0;
-  return jahr * 10000UL + ((p - alle) / 3 + 1) * 100 + tag;
+  int zahl[2] = {}, n = 0, monat = 0;
+  for (const char* p = s.c_str(); *p;) {
+    if (isdigit(*p)) {
+      char* ende;
+      int z = strtol(p, &ende, 10);
+      if (n < 2) zahl[n] = z;
+      n++;
+      p = ende;
+    } else if (isalpha(*p)) {
+      const char* wort = p;
+      while (isalpha(*p)) p++;
+      for (int i = 0; i < 12; i++) if (p - wort == 3 && !memcmp(alle + i * 3, wort, 3)) monat = i + 1;
+    } else p++;
+  }
+  if (n != 2 || !monat || zahl[0] < 1 || zahl[0] > 31 || zahl[1] < 2020 || zahl[1] > 2099) return 0;
+  return zahl[1] * 10000UL + monat * 100 + zahl[0];
 }
 // Liest ein Spiel aus einer Zeile der Trefferliste. false = nicht zeigen (kein Datum, nur fuer Erwachsene, fremde Schrift)
 bool spielLesen(const String& z, Spiel& s) {
@@ -224,18 +234,16 @@ int spieleLaden() {
 }
 bool spieleHolen() {
   logf("Spiele-Liste holen\n");
-  dcPause();
-  bildspeicherFrei();  // wie bei der Update-Liste: Platz fuer die verschluesselte Verbindung
+  platzSchaffen();
   int n = spieleLaden();
-  bildspeicherHolen();
-  dcWeiter();
+  platzZurueck();
   spielAnzahl = n;
   spieleNaechste = millis() + (n ? 12UL : 1UL) * 3600 * 1000;
   logf("Spiele-Liste: %d Spiele\n", n);
   return n > 0;
 }
 
-struct BildQuelle { WiFiClient* netz; uint32_t start; int x, y; };
+struct BildQuelle { WiFiClient* netz; uint32_t start; int x, y; uint16_t* px; };  // px: Platz fuer 16 x 16 Pixel
 UINT jpgLesen(JDEC* jd, BYTE* puffer, UINT n) {  // puffer leer = nur ueberspringen
   BildQuelle* q = (BildQuelle*)jd->device;
   UINT k = 0;
@@ -248,8 +256,8 @@ UINT jpgLesen(JDEC* jd, BYTE* puffer, UINT n) {  // puffer leer = nur uebersprin
   return k;
 }
 UINT jpgMalen(JDEC* jd, void* daten, JRECT* r) {
-  static uint16_t px[256];
   BildQuelle* q = (BildQuelle*)jd->device;
+  uint16_t* px = q->px;
   int w = r->right - r->left + 1, h = r->bottom - r->top + 1;
   if (w * h > 256) return 0;
   const uint8_t* p = (const uint8_t*)daten;
@@ -266,11 +274,12 @@ bool spielBild(const char* pfad, int y) {
   if (!http.begin(netz, String("http://shared.akamai.steamstatic.com/store_item_assets/steam/apps/") + pfad)) return false;
   int code = http.GET();
   bool ok = false;
-  void* arbeit = code == 200 ? malloc(3500) : nullptr;
+  const int ARBEIT = 3500;
+  uint8_t* arbeit = code == 200 ? (uint8_t*)malloc(ARBEIT + 512) : nullptr;
   if (arbeit) {
     JDEC jd;
-    BildQuelle q = {&http.getStream(), millis(), 0, y};
-    if (jd_prepare(&jd, jpgLesen, arbeit, 3500, &q) == JDR_OK && jd.width <= 240 && jd.height <= 90) {
+    BildQuelle q = {&http.getStream(), millis(), 0, y, (uint16_t*)(arbeit + ARBEIT)};
+    if (jd_prepare(&jd, jpgLesen, arbeit, ARBEIT, &q) == JDR_OK && jd.width <= 240 && jd.height <= 90) {
       q.x = (240 - jd.width) / 2;
       ok = jd_decomp(&jd, jpgMalen, 0) == JDR_OK;
     }
@@ -321,10 +330,7 @@ void extrasBefehl(JsonDocument& d) {
     JsonObject o = liste.add<JsonObject>();
     o["t"] = spiele[i].titel; o["d"] = spiele[i].tag; o["b"] = spiele[i].bild;
   }
-  String text, thema = tLog;
-  serializeJson(a, text);
-  thema.replace("/log", "/antwort");
-  if (!mqtt.publish(thema.c_str(), text.c_str())) logf("Spiele-Liste nicht gesendet (%u Bytes)\n", text.length());
+  jsonSenden(tAntwort, a);
 }
 void extrasSchleife() {
   static uint32_t newsLetzte = 0;
@@ -335,7 +341,7 @@ void extrasSchleife() {
     wetterNaechste = millis() + (ok ? 30UL : 5UL) * 60 * 1000;
   }
   if (serieFeier) { serieFeiern(); return; }
-  if (istNacht() || time(nullptr) < 1600000000) return;
+  if (istNacht() || !uhrzeit()) return;
   if (cfg.news && faellig(spieleNaechste)) spieleHolen();
   if (cfg.news && spielAnzahl && millis() - newsLetzte >= cfg.news * 60000UL) {
     newsLetzte = millis();
@@ -347,7 +353,7 @@ void extrasSchleife() {
   if (!gefeiert) { prefs.begin("sys", true); gefeiert = prefs.getUInt("cdfest", 1); prefs.end(); }
   if (cfg.cdName.length() && cfg.cdTag != gefeiert && tageBis(cfg.cdTag) == 0) {
     gefeiert = cfg.cdTag;
-    prefs.begin("sys", false); prefs.putUInt("cdfest", gefeiert); prefs.end();
+    sysZahl("cdfest", gefeiert);
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(0, 200, 255), true);
     bildNachricht(0x0210, toLcd(cfg.cdName.c_str()) + " ist da!", "", "Heute ist Release!   kurz druecken = OK");

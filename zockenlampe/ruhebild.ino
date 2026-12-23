@@ -89,53 +89,11 @@ void pixelSchieben(const uint8_t* b, int w, int h) {
   }
   tft.endWrite();
 }
-// Nur geaenderte Zeilen ans Display: jedes komplett neu geschickte Bild laesst das Display-Licht
-// kurz einbrechen (bei ~11 Bildern/s sichtbar als Zittern). Pro Zeile merken wir uns eine Pruefsumme.
-uint32_t zeilenSumme[240];
-bool zeilenGueltig = false;
-bool nurAenderungen = false;  // Testschalter "diff"
-uint32_t zeileSumme(int y) {
-  const uint8_t* b = bildspeicher + y * 240;
-  uint32_t h = 2166136261u;
-  for (int x = 0; x < 240; x++) h = (h ^ b[x]) * 16777619u;
-  return h;
-}
-void leinwandZeigenGeaendert() {
-  static uint32_t letztePalette = 0;
-  uint32_t p = 2166136261u;
-  for (int i = 0; i < 256; i++) p = (p ^ PAL[i]) * 16777619u;
-  if (p != letztePalette) { letztePalette = p; zeilenGueltig = false; }
-  static uint16_t zeile[240];
-  int y = 0;
-  tft.startWrite();
-  while (y < 240) {
-    uint32_t h = zeileSumme(y);
-    if (zeilenGueltig && h == zeilenSumme[y]) { y++; continue; }  // unveraendert: ueberspringen
-    int y0 = y;  // Lauf geaenderter Zeilen sammeln und am Stueck schicken
-    zeilenSumme[y++] = h;
-    while (y < 240) {
-      uint32_t g = zeileSumme(y);
-      if (zeilenGueltig && g == zeilenSumme[y]) break;
-      zeilenSumme[y++] = g;
-    }
-    tft.setAddrWindow(0, y0, 240, y - y0);
-    for (int z = y0; z < y; z++) {
-      const uint8_t* c = bildspeicher + z * 240;
-      for (int x = 0; x < 240; x++) zeile[x] = PAL[c[x]];
-      tft.writePixels(zeile, 240, true, false);
-    }
-  }
-  tft.endWrite();
-  zeilenGueltig = true;
-}
-void animZeigen() { zeilenGueltig = false; pixelSchieben(bildspeicher, ANIM_W, ANIM_H); }
+void animZeigen() { pixelSchieben(bildspeicher, ANIM_W, ANIM_H); }
 
 bool leinwandHolen() { return leinwand != nullptr; }
 
-void leinwandZeigen() {
-  if (nurAenderungen) leinwandZeigenGeaendert();
-  else { zeilenGueltig = false; pixelSchieben(bildspeicher, 240, 240); }
-}
+void leinwandZeigen() { pixelSchieben(bildspeicher, 240, 240); }
 
 // ---------- Szenen ----------
 const char* SZENEN[] = {"sterne", "stadt", "sonne", "aquarium", "regen", "feuer",
@@ -579,8 +537,7 @@ void ruheMalen(uint32_t t) {
     zeile2 = toLcd("spielt " + partnerSpiel);
     if (zeile2.length() > 39) zeile2 = zeile2.substring(0, 38) + ".";
     f2 = FB(102, 255, 102);
-  } else
- if (!partnerOnline && partnerZuletzt > 1600000000) {
+  } else if (!partnerOnline && partnerZuletzt) {
     struct tm z, jetzt;
     time_t pz = partnerZuletzt;
     localtime_r(&pz, &z);
@@ -601,20 +558,19 @@ void ruheMalen(uint32_t t) {
   char uhr[6] = "--:--";
   if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", tt.tm_hour, tt.tm_min);
   uint8_t uf = nachtJetzt() ? FB(153, 153, 255) : szeneJetzt() == 13 ? FB(255, 255, 255) : FB(255, 230, 102);
-  if ((t / 1000) % 2 && zeit) uhr[2] = ' ';  // Doppelpunkt blinkt
+  bool blink = (t / 1000) % 2 && zeit;  // Doppelpunkt blinkt
   int yDatum = 122, yTermin = 148;
+  auto pixelUhr = [&](int y, int groesse) { if (blink) uhr[2] = ' '; schrift(c, uhr, y, groesse, uf, -1); };
   if (cfg.uhr == "analog") {
     analogUhr(c, tt, zeit, uf);
     yDatum = 160; yTermin = 184;
   } else if (cfg.uhr == "klein") {
-    schrift(c, uhr, 50, 4, uf, -1);
+    pixelUhr(50, 4);
     yDatum = 92; yTermin = 116;
   } else if (uhrSchrift()) {  // gewaehlte Schrift (Antiqua, Fraktur, Modern, Elegant)
-    char u[6] = "--:--";
-    if (zeit) snprintf(u, sizeof(u), "%02d:%02d", tt.tm_hour, tt.tm_min);
-    hdUhr(c, *uhrSchrift(), u, (t / 1000) % 2 && zeit, uf, 114);
+    hdUhr(c, *uhrSchrift(), uhr, blink, uf, 114);
   } else {
-    schrift(c, uhr, 58, 7, uf, -1);
+    pixelUhr(58, 7);
   }
   if (zeit) {
     char datum[24];
@@ -650,7 +606,6 @@ void ruheEinfach() {
 }
 
 void bildRuhe() {
-  zeilenGueltig = false;  // vorher stand evtl. etwas anderes auf dem Display
   if (!leinwandHolen()) { ruheEinfach(); return; }
   ruheMalen(millis());
   leinwandZeigen();
@@ -692,11 +647,10 @@ void ringRuhe(uint32_t t) {
   ring.show();
 }
 
-// ---------- Fuelldaten gegen Flackern (Test) ----------
+// ---------- Fuelldaten gegen Flackern ----------
 // Jede Uebertragung zum Display laesst dessen Licht leicht einbrechen. Damit die Last gleichmaessig
 // bleibt, schickt eine Aufgabe auf dem anderen Prozessorkern Nullbytes, waehrend das naechste Bild
 // gemalt wird. Das Display ist dabei abgemeldet (CS hoch) und ignoriert sie.
-bool fuellAn = true;                // Testschalter "fuell"
 volatile bool fuellFenster = false; // Hauptschleife malt gerade: Fuellen erlaubt
 volatile bool fuellAktiv = false;   // Aufgabe sendet gerade
 TaskHandle_t fuellHandle = nullptr;
@@ -718,7 +672,6 @@ void fuellAufgabe(void*) {
   }
 }
 void fuellStart() {
-  if (!fuellAn) return;
   if (!fuellHandle) xTaskCreatePinnedToCore(fuellAufgabe, "fuell", 2048, nullptr, 1, &fuellHandle, 0);
   fuellFenster = true;
 }
@@ -733,11 +686,7 @@ void ruheAnimieren() {
   static uint32_t letztesBild = 0;
   uint32_t t = millis();
   ringRuhe(t);
-  extern bool testBildStop;
-  if (testBildStop) return;
-  extern uint32_t testAbstand;
-  uint32_t abstand = nachtJetzt() ? 400 : testAbstand;  // nachts langsamer, spart Strom
-  if (t - letztesBild < abstand) return;
+  if (nachtJetzt() && t - letztesBild < 400) return;  // nachts langsamer, spart Strom
   letztesBild = t;
   if (!leinwandHolen()) {
     static uint32_t einfach = 0;

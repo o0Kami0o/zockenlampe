@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.11.0"
+#define FW_VERSION "1.11.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -94,6 +94,34 @@ struct Config {
   String dcToken, dcUser;      // Discord-Bot-Token und Discord-ID des anderen (leer = aus), siehe DISCORD-BOT.md
 };
 Config cfg;
+// Alle Text-Einstellungen: Schluessel im Speicher, Name in App und Status, Feld, Vorgabe, hoechste Laenge (0 = egal), Art.
+// Nur Felder mit C_STATUS stehen im Status. Passwoerter und Tokens duerfen das nie bekommen.
+enum { C_STATUS = 1, C_SERVER = 2, C_NEUSTART = 4, C_DISCORD = 8, C_KLANG = 16, C_WETTER = 32 };
+struct TextFeld { const char* key; const char* json; String Config::*feld; const char* vorgabe; uint16_t max; uint8_t art; };
+const TextFeld TEXTE[] = {
+  {"name", "name", &Config::name, "Ich", 0, C_STATUS},
+  {"partner", "partner", &Config::partner, "Kumpel", 0, C_STATUS},
+  {"host", "host", &Config::host, STD_SERVER, 0, C_SERVER},
+  {"user", "user", &Config::user, "", 0, C_SERVER},
+  {"pass", "pass", &Config::pass, "", 0, C_SERVER},
+  {"thema", "thema", &Config::thema, STD_THEMA, 0, C_NEUSTART},
+  {"manifest", "manifest", &Config::manifest, STD_MANIFEST, 0, 0},
+  {"discord", "discord", &Config::discord, "", 0, 0},
+  {"watel", "watel", &Config::waTel, "", 0, 0},
+  {"wakey", "wakey", &Config::waKey, "", 0, 0},
+  {"hg", "hg", &Config::hg, "sterne", 0, C_STATUS},
+  {"reff", "ring_effekt", &Config::ringEffekt, "aus", 0, C_STATUS},
+  {"mstat", "mein_status", &Config::meinStatus, "", 0, C_STATUS},
+  {"uhr", "uhr", &Config::uhr, "gross", 0, C_STATUS},
+  {"uschr", "uhr_schrift", &Config::uhrSchrift, "pixel", 0, C_STATUS},
+  {"klang", "klang", &Config::klang, "standard", 0, C_STATUS | C_KLANG},
+  {"melodie", "melodie", &Config::melodie, "", 400, C_STATUS | C_KLANG},
+  {"cdname", "cd_name", &Config::cdName, "", 40, C_STATUS},
+  {"wort", "wetter_ort", &Config::wetterOrt, "", 40, C_STATUS | C_WETTER},
+  {"schnell", "schnell", &Config::schnell, "Bin gleich da!", 40, C_STATUS},
+  {"dctok", "dc_token", &Config::dcToken, "", 0, C_DISCORD},
+  {"dcuser", "dc_user", &Config::dcUser, "", 0, C_DISCORD},
+};
 // Gespeicherte WLANs (Details bei wlanMerken)
 const int WLAN_MAX = 8;
 struct Wlan { String ssid, pass; };
@@ -103,45 +131,24 @@ Preferences prefs;
 
 void cfgLaden(const char* ns, Config& c) {
   prefs.begin(ns, true);
+  for (auto& f : TEXTE) c.*f.feld = prefs.getString(f.key, f.vorgabe);
   c.nr = prefs.getUChar("nr", 1);
   c.pnr = prefs.getUChar("pnr", c.nr == 1 ? 2 : 1);
-  c.name = prefs.getString("name", "Ich");
-  c.partner = prefs.getString("partner", "Kumpel");
-  c.host = prefs.getString("host", STD_SERVER);
   c.port = prefs.getUShort("port", STD_PORT);
   c.tls = prefs.getBool("tls", STD_TLS);
-  c.user = prefs.getString("user", "");
-  c.pass = prefs.getString("pass", "");
-  c.thema = prefs.getString("thema", STD_THEMA);
-  c.manifest = prefs.getString("manifest", STD_MANIFEST);
-  c.discord = prefs.getString("discord", "");
-  c.waTel = prefs.getString("watel", "");
-  c.waKey = prefs.getString("wakey", "");
   c.nachtVon = prefs.getUChar("nvon", 23);
   c.nachtBis = prefs.getUChar("nbis", 8);
   c.hell = prefs.getUChar("hell", 255);
   c.hellNacht = prefs.getUChar("helln", 12);
-  c.hg = prefs.getString("hg", "sterne");
-  c.ringEffekt = prefs.getString("reff", "aus");
   c.ringFarbe = prefs.getUInt("rfarbe", 0xFF8C28);
   c.ringHell = prefs.getUChar("rhell", 120);
   c.ton = prefs.getBool("ton", true);
   c.tonNacht = prefs.getBool("tonn", true);
-  c.meinStatus = prefs.getString("mstat", "");
-  c.uhr = prefs.getString("uhr", "gross");
-  c.uhrSchrift = prefs.getString("uschr", "pixel");
-  c.klang = prefs.getString("klang", "standard");
-  c.melodie = prefs.getString("melodie", "");
-  c.cdName = prefs.getString("cdname", "");
   c.cdTag = prefs.getUInt("cdtag", 0);
-  c.wetterOrt = prefs.getString("wort", "");
   c.wetterLat = prefs.getFloat("wlat", 0);
   c.wetterLon = prefs.getFloat("wlon", 0);
   c.news = prefs.getUShort("news", 60);
   c.drehen = prefs.getUShort("dreh", 0);
-  c.schnell = prefs.getString("schnell", "Bin gleich da!");
-  c.dcToken = prefs.getString("dctok", "");
-  c.dcUser = prefs.getString("dcuser", "");
   prefs.end();
   // Seit 1.6.1 hat jede Lampe ihre eigene Update-Liste (manifest-lampeN.json); die alte gemeinsame umstellen
   if (c.manifest.endsWith("/firmware/manifest.json"))
@@ -150,50 +157,50 @@ void cfgLaden(const char* ns, Config& c) {
 
 void cfgSpeichern(const char* ns, const Config& c) {
   prefs.begin(ns, false);
+  for (auto& f : TEXTE) prefs.putString(f.key, c.*f.feld);
   prefs.putUChar("nr", c.nr);
   prefs.putUChar("pnr", c.pnr);
-  prefs.putString("name", c.name);
-  prefs.putString("partner", c.partner);
-  prefs.putString("host", c.host);
   prefs.putUShort("port", c.port);
   prefs.putBool("tls", c.tls);
-  prefs.putString("user", c.user);
-  prefs.putString("pass", c.pass);
-  prefs.putString("thema", c.thema);
-  prefs.putString("manifest", c.manifest);
-  prefs.putString("discord", c.discord);
-  prefs.putString("watel", c.waTel);
-  prefs.putString("wakey", c.waKey);
   prefs.putUChar("nvon", c.nachtVon);
   prefs.putUChar("nbis", c.nachtBis);
   prefs.putUChar("hell", c.hell);
   prefs.putUChar("helln", c.hellNacht);
-  prefs.putString("hg", c.hg);
-  prefs.putString("reff", c.ringEffekt);
   prefs.putUInt("rfarbe", c.ringFarbe);
   prefs.putUChar("rhell", c.ringHell);
   prefs.putBool("ton", c.ton);
   prefs.putBool("tonn", c.tonNacht);
-  prefs.putString("mstat", c.meinStatus);
-  prefs.putString("uhr", c.uhr);
-  prefs.putString("uschr", c.uhrSchrift);
-  prefs.putString("klang", c.klang);
-  prefs.putString("melodie", c.melodie);
-  prefs.putString("cdname", c.cdName);
   prefs.putUInt("cdtag", c.cdTag);
-  prefs.putString("wort", c.wetterOrt);
   prefs.putFloat("wlat", c.wetterLat);
   prefs.putFloat("wlon", c.wetterLon);
   prefs.putUShort("news", c.news);
   prefs.putUShort("dreh", c.drehen);
-  prefs.putString("schnell", c.schnell);
-  prefs.putString("dctok", c.dcToken);
-  prefs.putString("dcuser", c.dcUser);
   prefs.end();
 }
 
 bool sysFlag(const char* key) { prefs.begin("sys", true); bool v = prefs.getBool(key, false); prefs.end(); return v; }
 void sysFlag(const char* key, bool v) { prefs.begin("sys", false); prefs.putBool(key, v); prefs.end(); }
+void sysZahl(const char* key, uint32_t v) { prefs.begin("sys", false); prefs.putUInt(key, v); prefs.end(); }
+
+// Unix-Zeit, 0 = noch keine Uhrzeit aus dem Internet
+uint32_t uhrzeit() { time_t t = time(nullptr); return t > 1600000000 ? t : 0; }
+
+// Liest Zahlen wie "20:00" oder "1.10.2" nach z[] und gibt ihre Anzahl zurueck (statt sscanf, das 16 KB Programm kostet)
+int zahlenLesen(const char* s, char trenner, int* z, int n) {
+  int i = 0;
+  while (i < n) {
+    char* ende;
+    z[i] = strtol(s, &ende, 10);
+    if (ende == s) break;
+    i++;
+    if (*ende != trenner) break;
+    s = ende + 1;
+  }
+  return i;
+}
+bool hhmmLesen(const char* s, int* z) {  // z[0] = Stunde, z[1] = Minute
+  return zahlenLesen(s, ':', z, 2) == 2 && z[0] >= 0 && z[0] < 24 && z[1] >= 0 && z[1] < 60;
+}
 
 String mqttNutzer() { return cfg.user.length() ? cfg.user : "lampe" + String(cfg.nr); }
 
@@ -229,7 +236,7 @@ WiFiClientSecure netTls;
 WiFiClient netPlain;
 PubSubClient mqtt;
 
-String tIn, tCmd, tStatus, tPartnerIn, tPartnerStatus, tLog, tVideo;
+String tIn, tCmd, tStatus, tPartnerIn, tPartnerStatus, tLog, tVideo, tAntwort;
 
 // Ausgabe ueber USB und, wenn per Befehl {"log":true} eingeschaltet, ueber MQTT (T/lampeX/log).
 // So kann man die Lampe auch ohne Kabel beobachten.
@@ -407,7 +414,6 @@ void zuRuhe() {
   helligkeitAnwenden();
 }
 void setzeModus(Modus m) {
-
   modus = m; modusSeit = millis(); helligkeitAnwenden();
 }
 
@@ -431,8 +437,8 @@ void statSpeichern() {
 }
 
 uint32_t wocheJetzt(int zurueck = 0) {  // Montag dieser Woche (oder x Wochen davor)
-  time_t n = time(nullptr);
-  if (n < 1600000000) return 0;
+  time_t n = uhrzeit();
+  if (!n) return 0;
   struct tm t;
   localtime_r(&n, &t);
   t.tm_mday -= (t.tm_wday + 6) % 7 + 7 * zurueck;  // zurueck zum Montag
@@ -498,16 +504,28 @@ void themenSetzen() {
   tStatus = b + cfg.nr + "/status";
   tLog = b + cfg.nr + "/log";
   tVideo = b + cfg.nr + "/video";
+  tAntwort = b + cfg.nr + "/antwort";
   tPartnerIn = b + cfg.pnr + "/in";
   tPartnerStatus = b + cfg.pnr + "/status";
+}
+
+// JSON verschicken. Der Text belegt nur kurz Speicher statt dauerhaft einen festen Puffer.
+bool jsonSenden(const String& thema, const JsonDocument& d, bool behalten = false) {
+  size_t n = measureJson(d);
+  char* buf = (char*)malloc(n + 1);
+  if (!buf) { logf("Kein Speicher zum Senden (%u Bytes)\n", (unsigned)n); return false; }
+  serializeJson(d, buf, n + 1);
+  bool ok = mqtt.publish(thema.c_str(), (const uint8_t*)buf, n, behalten);
+  free(buf);
+  if (!ok) logf("Nicht gesendet: %s (%u Bytes)\n", thema.c_str(), (unsigned)n);
+  return ok;
 }
 
 void statusSenden() {
   JsonDocument d;
   d["online"] = true;
+  for (auto& f : TEXTE) if (f.art & C_STATUS) d[f.json] = cfg.*f.feld;
   d["nr"] = cfg.nr;
-  d["name"] = cfg.name;
-  d["partner"] = cfg.partner;
   d["version"] = FW_VERSION;
   d["server"] = cfg.host;
   d["uptime_min"] = millis() / 60000;
@@ -524,27 +542,17 @@ void statusSenden() {
   d["hell"] = cfg.hell;
   d["hell_nacht"] = cfg.hellNacht;
   d["neustarts"] = neustarts;
-  time_t jetzt = time(nullptr);
-  if (jetzt > 1600000000) d["zeit"] = (uint32_t)jetzt;
-  d["hg"] = cfg.hg;
-  d["ring_effekt"] = cfg.ringEffekt;
+  if (uhrzeit()) d["zeit"] = uhrzeit();
   char rf[8];
   snprintf(rf, sizeof(rf), "#%06lX", (unsigned long)cfg.ringFarbe);
   d["ring_farbe"] = rf;
   d["ring_hell"] = cfg.ringHell;
   d["ton"] = cfg.ton;
   d["ton_nacht"] = cfg.tonNacht;
-  d["mein_status"] = cfg.meinStatus;
   d["termin"] = termin;
   d["partner_zuletzt"] = partnerZuletzt;
-  d["uhr"] = cfg.uhr;
-  d["uhr_schrift"] = cfg.uhrSchrift;
-  d["klang"] = cfg.klang;
-  d["melodie"] = cfg.melodie;
-  d["cd_name"] = cfg.cdName;
   d["cd_tag"] = cfg.cdTag;
   d["news"] = cfg.news;
-  d["wetter_ort"] = cfg.wetterOrt;
   if (wetterGueltig()) d["temp"] = wTemp;
   d["serie"] = serieAktuell();
   d["drehen"] = cfg.drehen;
@@ -553,7 +561,6 @@ void statusSenden() {
   weckerStatus(d);
   JsonArray wl = d["wlans"].to<JsonArray>();
   for (int i = 0; i < wlanAnzahl; i++) wl.add(wlans[i].ssid);
-  d["schnell"] = cfg.schnell;
   d["dc"] = dcZustand;
   if (partnerSpiel.length()) d["partner_spiel"] = partnerSpiel;
   if (partnerDcStatus.length()) d["partner_dc"] = partnerDcStatus;
@@ -566,10 +573,7 @@ void statusSenden() {
   d["grund"] = (int)esp_reset_reason();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
-  static char buf[3000];  // MQTT-Puffer ist 3200 (inkl. Thema); mit 8 WLANs, 8 Weckern und Melodie bis ~2,3 KB
-  size_t n = serializeJson(d, buf, sizeof(buf));
-  if (n >= sizeof(buf) - 1) logf("Status zu gross (%u Bytes)\n", (unsigned)measureJson(d));
-  mqtt.publish(tStatus.c_str(), (const uint8_t*)buf, n, true);
+  jsonSenden(tStatus, d, true);  // MQTT-Puffer: 3200 Bytes; mit 8 WLANs, 8 Weckern und Melodie bis ~2,3 KB
 }
 
 void sende(const char* typ, const char* text = nullptr, const char* anim = nullptr, const char* terminZeit = nullptr) {
@@ -579,17 +583,14 @@ void sende(const char* typ, const char* text = nullptr, const char* anim = nullp
   if (text) d["text"] = text;
   if (anim) d["name"] = anim;
   if (terminZeit && *terminZeit) d["termin"] = terminZeit;
-  char buf[256];
-  size_t n = serializeJson(d, buf, sizeof(buf));
-  if (n >= sizeof(buf) - 1) logf("Status zu gross (%u Bytes)\n", (unsigned)measureJson(d));
-  bool ok = mqtt.publish(tPartnerIn.c_str(), (const uint8_t*)buf, n, false);
+  bool ok = jsonSenden(tPartnerIn, d);
   if (ok) {
     statTx++;
     if (!strcmp(typ, "anfrage")) wocheZaehlen(wAnf);
     else if (!strcmp(typ, "dabei")) wocheZaehlen(wZu);
     else if (!strcmp(typ, "anim")) wocheZaehlen(wAnim);
   }
-  logf("Gesendet %s: %s\n", ok ? "ok" : "FEHLER", buf);
+  logf("Gesendet %s: %s\n", ok ? "ok" : "FEHLER", typ);
 }
 
 bool update(const char* url, const char* sha);
@@ -609,13 +610,16 @@ String urlKodieren(const String& s) {
   return o;
 }
 
+// Eine verschluesselte Verbindung braucht ~45 KB am Stueck. Dafuer den Discord-Bot trennen und den
+// Bildspeicher (57 KB) freigeben, danach beides zurueckholen.
+void platzSchaffen() { dcPause(); bildspeicherFrei(); }
+void platzZurueck() { bildspeicherHolen(); dcWeiter(); }
+
 // Schickt einen Text an Discord (Webhook) und/oder WhatsApp (CallMeBot), falls eingerichtet.
 void benachrichtigen(const String& text) {
-  if (cfg.discord.length() || (cfg.waTel.length() && cfg.waKey.length())) dcPause();
-  benachrichtigenJetzt(text);
-  dcWeiter();
-}
-void benachrichtigenJetzt(const String& text) {
+  bool wa = cfg.waTel.length() && cfg.waKey.length();
+  if (!cfg.discord.length() && !wa) return;
+  platzSchaffen();
   if (cfg.discord.length()) {
     WiFiClientSecure s; WiFiClient e; HTTPClient http;
     if (httpOeffnen(http, s, e, cfg.discord)) {
@@ -628,7 +632,7 @@ void benachrichtigenJetzt(const String& text) {
       http.end();
     }
   }
-  if (cfg.waTel.length() && cfg.waKey.length()) {
+  if (wa) {
     String url = "https://api.callmebot.com/whatsapp.php?phone=" + urlKodieren(cfg.waTel) +
                  "&text=" + urlKodieren(text) + "&apikey=" + urlKodieren(cfg.waKey);
     WiFiClientSecure s; WiFiClient e; HTTPClient http;
@@ -637,6 +641,7 @@ void benachrichtigenJetzt(const String& text) {
       http.end();
     }
   }
+  platzZurueck();
 }
 
 // ---------- Animationen abspielen (Figuren in anim.h) ----------
@@ -839,130 +844,121 @@ void spielAnimation(const char* name, const String& von) {
 
 // "20:00" -> naechster solcher Zeitpunkt (heute oder morgen)
 uint32_t terminZeitpunkt(const char* hhmm) {
-  int h, m;
-  if (sscanf(hhmm, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return 0;
-  time_t jetzt = time(nullptr);
-  if (jetzt < 1600000000) return 0;
+  int z[2];
+  time_t jetzt = uhrzeit();
+  if (!jetzt || !hhmmLesen(hhmm, z)) return 0;
   struct tm t;
   localtime_r(&jetzt, &t);
-  t.tm_hour = h; t.tm_min = m; t.tm_sec = 0;
-  time_t z = mktime(&t);
-  if (z < jetzt - 60) z += 24 * 3600;
-  return z;
+  t.tm_hour = z[0]; t.tm_min = z[1]; t.tm_sec = 0;
+  time_t ziel = mktime(&t);
+  return ziel < jetzt - 60 ? ziel + 24 * 3600 : ziel;
 }
 void terminSetzen(uint32_t z) {
   termin = z;
-  prefs.begin("sys", false); prefs.putUInt("termin", termin); prefs.end();
+  sysZahl("termin", termin);
   logf("Termin %lu\n", (unsigned long)termin);
   statusSenden();
 }
 
 void nachrichtEmpfangen(JsonDocument& d) {
   const char* typ = d["typ"] | "";
-  String von = toLcd(d["von"] | cfg.partner.c_str());
+  auto ist = [typ](const char* t) { return !strcmp(typ, t); };
+  String vonRoh = d["von"] | cfg.partner.c_str(), von = toLcd(vonRoh), meldung;  // meldung geht an Discord/WhatsApp
+  const char* wahl = "kurz druecken = Bin dabei   lang = Heute nicht";
+  const char* okText = "kurz druecken = OK";
   statRx++;
   offenerTermin = "";
-  if (!strcmp(typ, "anfrage") || !strcmp(typ, "termin")) wocheZaehlen(wBek);
-  else if (!strcmp(typ, "dabei")) wocheZaehlen(wZu);
-  else if (!strcmp(typ, "anim")) wocheZaehlen(wAnim);
-  if (!strcmp(typ, "termin")) {
+  if (ist("termin")) {
+    wocheZaehlen(wBek);
     offenerTermin = d["zeit"] | "";
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(255, 160, 0), true);
-    bildNachricht(0x8200, "Zocken um " + offenerTermin + "?", von, "kurz druecken = Bin dabei   lang = Heute nicht");
+    bildNachricht(0x8200, "Zocken um " + offenerTermin + "?", von, wahl);
     klang(K_ANFRAGE);
-  } else if (!strcmp(typ, "anfrage")) {
+    meldung = " fragt: zocken um " + offenerTermin + "?";
+  } else if (ist("anfrage")) {
+    wocheZaehlen(wBek);
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(0, 255, 0), true);
-    bildNachricht(0x0400, "Bock zu zocken?", von, "kurz druecken = Bin dabei   lang = Heute nicht");
+    bildNachricht(0x0400, "Bock zu zocken?", von, wahl);
     klang(K_ANFRAGE);
-  } else if (!strcmp(typ, "dabei")) {
+    meldung = " hat Bock zu zocken!";
+  } else if (ist("dabei")) {
+    wocheZaehlen(wZu);
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(0, 80, 255), false);
-    const char* tz = d["termin"] | "";
-    if (*tz) { uint32_t z = terminZeitpunkt(tz); if (z) terminSetzen(z); }
-    bildNachricht(0x001F, *tz ? String("Bin dabei! ") + tz : String("Bin dabei!"), von, "kurz druecken = OK");
+    String um = d["termin"] | "";
+    if (uint32_t z = terminZeitpunkt(um.c_str())) terminSetzen(z);
+    bildNachricht(0x001F, um.length() ? "Bin dabei! " + um : String("Bin dabei!"), von, okText);
     klang(K_DABEI);
-  } else if (!strcmp(typ, "nein")) {
+    meldung = " ist dabei!";
+  } else if (ist("nein")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(255, 0, 0), false);
-    bildNachricht(0xA000, "Heute nicht", von, "kurz druecken = OK");
+    bildNachricht(0xA000, "Heute nicht", von, okText);
     klang(K_NEIN);
-  } else if (!strcmp(typ, "text")) {
+    meldung = ": heute nicht.";
+  } else if (ist("text")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(160, 0, 255), true);
-    bildNachricht(0x780F, toLcd(d["text"] | ""), von, "kurz druecken = OK");
+    bildNachricht(0x780F, toLcd(d["text"] | ""), von, okText);
     klang(K_TEXT);
-  } else if (!strcmp(typ, "anim")) {
+  } else if (ist("anim")) {
+    wocheZaehlen(wAnim);
     spielAnimation(d["name"] | "", von);
   }
-  // Handy-Benachrichtigung (Discord / WhatsApp), falls eingerichtet
-  String vonRoh = d["von"] | cfg.partner.c_str();
-  if (!strcmp(typ, "anfrage")) benachrichtigen(vonRoh + " hat Bock zu zocken!");
-  else if (!strcmp(typ, "termin")) benachrichtigen(vonRoh + " fragt: zocken um " + offenerTermin + "?");
-  else if (!strcmp(typ, "dabei")) benachrichtigen(vonRoh + " ist dabei!");
-  else if (!strcmp(typ, "nein")) benachrichtigen(vonRoh + ": heute nicht.");
+  if (meldung.length()) benachrichtigen(vonRoh + meldung);
 }
 
 // Display drehen: "drehen" zaehlt nach links (gegen den Uhrzeigersinn).
 // setRotation zaehlt im Uhrzeigersinn, deshalb 4 - Schritte.
 void drehungAnwenden() {
-  extern bool zeilenGueltig;
   tft.setRotation((4 - cfg.drehen / 90) % 4);
   tft.fillScreen(ST77XX_BLACK);
-  zeilenGueltig = false;  // Zeilen-Merker gelten fuer die alte Lage nicht mehr
 }
 
 // Einstellungen aus der Ferne. Server-Daten werden erst probiert:
 // klappt die Verbindung nicht innerhalb von 3 Minuten, gelten wieder die alten.
 void configEmpfangen(JsonObject c) {
-  bool neustart = false, serverNeu = false;
   Config neu = cfg;
-  if (c["name"].is<const char*>()) neu.name = c["name"].as<const char*>();
-  if (c["partner"].is<const char*>()) neu.partner = c["partner"].as<const char*>();
-  if (c["manifest"].is<const char*>()) neu.manifest = c["manifest"].as<const char*>();
-  if (c["discord"].is<const char*>()) neu.discord = c["discord"].as<const char*>();
-  if (c["watel"].is<const char*>()) neu.waTel = c["watel"].as<const char*>();
-  if (c["wakey"].is<const char*>()) neu.waKey = c["wakey"].as<const char*>();
-  if (c["nacht_von"].is<int>()) neu.nachtVon = constrain(c["nacht_von"].as<int>(), 0, 23);
-  if (c["nacht_bis"].is<int>()) neu.nachtBis = constrain(c["nacht_bis"].as<int>(), 0, 23);
-  if (c["hell"].is<int>()) neu.hell = constrain(c["hell"].as<int>(), 5, 255);
-  if (c["hell_nacht"].is<int>()) neu.hellNacht = constrain(c["hell_nacht"].as<int>(), 0, 255);
-  if (c["hg"].is<const char*>()) neu.hg = c["hg"].as<const char*>();
-  if (c["ring_effekt"].is<const char*>()) neu.ringEffekt = c["ring_effekt"].as<const char*>();
-  if (c["ring_farbe"].is<const char*>()) neu.ringFarbe = strtoul(c["ring_farbe"].as<const char*>() + (c["ring_farbe"].as<const char*>()[0] == '#'), nullptr, 16);
-  if (c["ring_hell"].is<int>()) neu.ringHell = constrain(c["ring_hell"].as<int>(), 0, 255);
+  int art = 0;  // welche Arten von Feldern sich geaendert haben
+  for (auto& f : TEXTE) {
+    if (!c[f.json].is<const char*>()) continue;
+    String s = c[f.json].as<const char*>();
+    if (f.max) s = s.substring(0, f.max);
+    if (f.art & C_DISCORD) s.trim();
+    neu.*f.feld = s;
+    art |= f.art;
+  }
+  auto zahl = [&c](const char* key, auto& ziel, int von, int bis) {
+    if (!c[key].is<int>()) return false;
+    ziel = constrain(c[key].as<int>(), von, bis);
+    return true;
+  };
+  zahl("nacht_von", neu.nachtVon, 0, 23);
+  zahl("nacht_bis", neu.nachtBis, 0, 23);
+  zahl("hell", neu.hell, 5, 255);
+  zahl("hell_nacht", neu.hellNacht, 0, 255);
+  zahl("ring_hell", neu.ringHell, 0, 255);
+  zahl("news", neu.news, 0, 1440);
+  if (zahl("nr", neu.nr, 1, 99)) art |= C_NEUSTART;
+  if (zahl("pnr", neu.pnr, 1, 99)) art |= C_NEUSTART;
+  if (zahl("port", neu.port, 1, 65535)) art |= C_SERVER;
+  if (c["tls"].is<bool>()) { neu.tls = c["tls"]; art |= C_SERVER; }
   if (c["ton"].is<bool>()) neu.ton = c["ton"];
   if (c["ton_nacht"].is<bool>()) neu.tonNacht = c["ton_nacht"];
-  if (c["mein_status"].is<const char*>()) neu.meinStatus = c["mein_status"].as<const char*>();
-  if (c["uhr"].is<const char*>()) neu.uhr = c["uhr"].as<const char*>();
-  if (c["uhr_schrift"].is<const char*>()) neu.uhrSchrift = c["uhr_schrift"].as<const char*>();
-  bool klangProbe = false;
-  if (c["klang"].is<const char*>()) { neu.klang = c["klang"].as<const char*>(); klangProbe = true; }
-  if (c["melodie"].is<const char*>()) { neu.melodie = String(c["melodie"].as<const char*>()).substring(0, 400); klangProbe = true; }
-  if (c["cd_name"].is<const char*>()) neu.cdName = String(c["cd_name"].as<const char*>()).substring(0, 40);
   if (c["cd_tag"].is<uint32_t>()) neu.cdTag = c["cd_tag"];
-  if (c["news"].is<int>()) neu.news = constrain(c["news"].as<int>(), 0, 1440);
-  if (c["wetter_ort"].is<const char*>()) {
-    neu.wetterOrt = String(c["wetter_ort"].as<const char*>()).substring(0, 40);
+  if (c["ring_farbe"].is<const char*>()) {
+    const char* s = c["ring_farbe"];
+    neu.ringFarbe = strtoul(s + (*s == '#'), nullptr, 16);
+  }
+  if (c["drehen"].is<int>()) neu.drehen = ((c["drehen"].as<int>() / 90) % 4 + 4) % 4 * 90;
+  if (art & C_WETTER) {
     neu.wetterLat = constrain(c["wetter_lat"] | 0.0f, -90.0f, 90.0f);
     neu.wetterLon = constrain(c["wetter_lon"] | 0.0f, -180.0f, 180.0f);
     wetterNaechste = millis();
   }
-  bool drehNeu = false;
-  if (c["drehen"].is<int>()) { int g = ((c["drehen"].as<int>() / 90) % 4 + 4) % 4 * 90; drehNeu = g != cfg.drehen; neu.drehen = g; }
-  if (c["schnell"].is<const char*>()) neu.schnell = String(c["schnell"].as<const char*>()).substring(0, 40);
-  bool dcNeu = false;
-  if (c["dc_token"].is<const char*>()) { neu.dcToken = c["dc_token"].as<const char*>(); neu.dcToken.trim(); dcNeu = true; }
-  if (c["dc_user"].is<const char*>()) { neu.dcUser = c["dc_user"].as<const char*>(); neu.dcUser.trim(); dcNeu = true; }
-  if (c["nr"].is<int>()) { neu.nr = c["nr"]; neustart = true; }
-  if (c["pnr"].is<int>()) { neu.pnr = c["pnr"]; neustart = true; }
-  if (c["thema"].is<const char*>()) { neu.thema = c["thema"].as<const char*>(); neustart = true; }
-  if (c["host"].is<const char*>()) { neu.host = c["host"].as<const char*>(); serverNeu = true; }
-  if (c["port"].is<int>()) { neu.port = c["port"]; serverNeu = true; }
-  if (c["tls"].is<bool>()) { neu.tls = c["tls"]; serverNeu = true; }
-  if (c["user"].is<const char*>()) { neu.user = c["user"].as<const char*>(); serverNeu = true; }
-  if (c["pass"].is<const char*>()) { neu.pass = c["pass"].as<const char*>(); serverNeu = true; }
+  bool serverNeu = art & C_SERVER, drehNeu = neu.drehen != cfg.drehen;
 
   if (serverNeu) {
     cfgSpeichern("cfgalt", cfg);  // Sicherung fuer den Rueckfall
@@ -970,52 +966,21 @@ void configEmpfangen(JsonObject c) {
   }
   cfgSpeichern("cfg", neu);
   logf("Einstellungen geaendert%s\n", serverNeu ? " (Server wird probiert)" : "");
-  if (serverNeu || neustart) {
+  if (art & (C_SERVER | C_NEUSTART)) {
     mqtt.disconnect();
     delay(300);
     ESP.restart();
   }
   cfg = neu;
-  if (dcNeu) dcNeustart();
+  if (art & C_DISCORD) dcNeustart();
   if (drehNeu) drehungAnwenden();
   helligkeitAnwenden();
   if (modus == RUHE) bildRuhe();
   statusSenden();
-  if (klangProbe) klang(K_ANFRAGE);  // neuen Klang vorspielen
-}
-
-// Fernbefehle zur Fehlersuche am Display (Flackern): {"test":"..."}, siehe README.
-// Ergebnis 12/2026: Bilder ohne Pause + Fuelldaten in den Mal-Pausen flackern am wenigsten.
-bool testBildStop = false;
-uint32_t testAbstand = 0;   // Bilder ohne Pause (vom Nutzer als beste Variante gewaehlt)
-void flackerTest(JsonDocument& d) {
-  String t = d["test"] | "";
-  if (t == "bl_hoch") { ledcDetach(PIN_BL); pinMode(PIN_BL, OUTPUT); digitalWrite(PIN_BL, HIGH); }
-  else if (t == "bl_pwm") { ledcAttach(PIN_BL, 20000, 8); ledcWrite(PIN_BL, 255); }
-  else if (t == "tx") {
-    int db = d["dbm"] | 20;
-    WiFi.setTxPower(db <= 2 ? WIFI_POWER_2dBm : db <= 8 ? WIFI_POWER_8_5dBm : db <= 15 ? WIFI_POWER_15dBm : WIFI_POWER_19_5dBm);
-  }
-  else if (t == "diff") { extern bool nurAenderungen; nurAenderungen = d["an"] | true; }
-  else if (t == "fps") testAbstand = d["ms"] | 90;
-  else if (t == "spi") tft.setSPISpeed((uint32_t)(d["mhz"] | 24) * 1000000UL);
-  else if (t == "fuell") { extern bool fuellAn; fuellAn = d["an"] | true; }
-  else if (t == "bild_stop") testBildStop = true;
-  else if (t == "bild_an") testBildStop = false;
-  else if (t == "wlan_aus") {
-    logf("Test: WLAN %d s aus, danach Neustart\n", (int)(d["sek"] | 20));
-    delay(300);
-    uint32_t ende = millis() + 1000UL * (int)(d["sek"] | 20);
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
-    while ((int32_t)(millis() - ende) < 0) { if (!testBildStop) ruheAnimieren(); delay(5); }
-    ESP.restart();
-  }
-  logf("Test: %s (TX %d)\n", t.c_str(), (int)WiFi.getTxPower());
+  if (art & C_KLANG) klang(K_ANFRAGE);  // neuen Klang vorspielen
 }
 
 void befehlEmpfangen(JsonDocument& d) {
-  if (d["test"].is<const char*>()) { flackerTest(d); return; }
   if (d["update"].is<const char*>()) update(d["update"], d["sha256"] | "");
   else if (d["update_pruefen"] | false) manifestPruefen(true);
   else if (d["config"].is<JsonObject>()) configEmpfangen(d["config"].as<JsonObject>());
@@ -1053,14 +1018,12 @@ void mqttEmpfang(char* topicPuffer, byte* payload, unsigned int len) {
     bool online = d["online"] | false;
     if (online) {
       partnerStatus = d["mein_status"] | "";
-      uint32_t z = d["zeit"] | 0;
-      uint32_t jetzt = time(nullptr);
-      if (z > 1600000000) partnerZuletzt = z;
-      else if (jetzt > 1600000000) partnerZuletzt = jetzt;
+      uint32_t z = d["zeit"] | uhrzeit();
+      if (z) partnerZuletzt = z;
     } else if (partnerOnline) {
       // gerade offline gegangen: Zeitpunkt merken (ueberlebt einen Neustart)
-      if (time(nullptr) > 1600000000) partnerZuletzt = time(nullptr);
-      prefs.begin("sys", false); prefs.putUInt("pzul", partnerZuletzt); prefs.end();
+      if (uhrzeit()) partnerZuletzt = uhrzeit();
+      sysZahl("pzul", partnerZuletzt);
     }
     partnerOnline = online;
     if (modus == RUHE) bildRuhe();
@@ -1105,8 +1068,7 @@ bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach
 
 bool update(const char* url, const char* sha) {
   logf("Update von %s\n", url);
-  dcPause();
-  bildspeicherFrei();  // Platz fuer die zweite verschluesselte Verbindung
+  platzSchaffen();
   tft.fillScreen(ST77XX_BLACK);
   textMitte("Update...", 90, 3);
   tft.drawRect(18, 148, 204, 20, ST77XX_WHITE);
@@ -1117,8 +1079,7 @@ bool update(const char* url, const char* sha) {
     Update.abort();
     bildNachricht(ST77XX_RED, "Update fehlgeschlagen", "", was);
     delay(5000);
-    bildspeicherHolen();
-    dcWeiter();
+    platzZurueck();
     zuRuhe();
     return false;
   };
@@ -1171,26 +1132,21 @@ bool update(const char* url, const char* sha) {
   return true;
 }
 
-// Update-Liste im Netz: {"version":"1.2.0","url":"https://.../zockenlampe.bin","sha256":"..."}
-// Funktioniert auch, wenn der MQTT-Server weg ist. Andere Versionsnummer = installieren.
 // "1.10.2" mit "1.9.0" vergleichen: >0 wenn a neuer ist
 int versionVergleich(const char* a, const char* b) {
-  int a1 = 0, a2 = 0, a3 = 0, b1 = 0, b2 = 0, b3 = 0;
-  sscanf(a, "%d.%d.%d", &a1, &a2, &a3);
-  sscanf(b, "%d.%d.%d", &b1, &b2, &b3);
-  if (a1 != b1) return a1 - b1;
-  if (a2 != b2) return a2 - b2;
-  return a3 - b3;
+  int x[3] = {}, y[3] = {};
+  zahlenLesen(a, '.', x, 3);
+  zahlenLesen(b, '.', y, 3);
+  for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] - y[i];
+  return 0;
 }
 
+// Update-Liste im Netz: {"version":"1.2.0","url":"https://.../zockenlampe.bin","sha256":"..."}
+// Funktioniert auch, wenn der MQTT-Server weg ist.
 bool manifestPruefen(bool installieren) {
-  dcPause();
-  // Der Bildspeicher (57 KB) muss weg, sonst bleibt kein Block, der fuer die verschluesselte Verbindung reicht
-  // (ab 1.7 scheiterte die Update-Liste deshalb mit HTTP -1). Danach wird er neu geholt und das Bild neu gemalt.
-  bildspeicherFrei();
+  platzSchaffen();
   bool ok = manifestPruefenJetzt(installieren);
-  bildspeicherHolen();
-  dcWeiter();
+  platzZurueck();
   return ok;
 }
 bool manifestPruefenJetzt(bool installieren) {
@@ -1208,7 +1164,7 @@ bool manifestPruefenJetzt(bool installieren) {
     // Dann neu starten und gleich nach dem Start pruefen, bevor MQTT und Discord Speicher belegen. Nur einmal je Versuch.
     if (code < 0 && installieren && modus == RUHE && !updateNachStart && ESP.getMaxAllocHeap() < 50000) {
       logf("Update-Liste: Neustart, dann sofort pruefen\n");
-      prefs.begin("sys", false); prefs.putBool("updStart", true); prefs.end();
+      sysFlag("updStart", true);
       delay(300);
       ESP.restart();
     }
@@ -1450,10 +1406,8 @@ void setup() {
   mqtt.setBufferSize(3200);  // Status mit WLANs, Weckern und Melodie
   mqtt.setKeepAlive(60);
   logf("lampe%d -> lampe%d, Server %s:%d\n", cfg.nr, cfg.pnr, cfg.host.c_str(), cfg.port);
-  prefs.begin("sys", false);
-  updateNachStart = prefs.getBool("updStart", false);
-  if (updateNachStart) prefs.remove("updStart");
-  prefs.end();
+  updateNachStart = sysFlag("updStart");
+  if (updateNachStart) sysFlag("updStart", false);
   if (updateNachStart && WiFi.status() == WL_CONNECTED) {  // jetzt ist der Speicher noch frei
     logf("Update-Pruefung direkt nach dem Start\n");
     manifestPruefen(true);
@@ -1528,7 +1482,7 @@ void loop() {
     wochePruefen();
     if (mqtt.connected()) statMin++;
     // solange der andere online ist, "zuletzt online" mitfuehren
-    if (partnerOnline && time(nullptr) > 1600000000) partnerZuletzt = time(nullptr);
+    if (partnerOnline && uhrzeit()) partnerZuletzt = uhrzeit();
     if (statMin % 10 == 0) statSpeichern();
   }
   if (mqtt.connected() && millis() - letzterStatus >= STATUS_MS) {
@@ -1542,16 +1496,16 @@ void loop() {
 
   // Erst wenn die Uhrzeit aus dem Internet da ist, stimmen Nachtmodus und Zeitstempel im Status
   static bool zeitGemeldet = false;
-  if (!zeitGemeldet && time(nullptr) > 1600000000 && mqtt.connected()) {
+  if (!zeitGemeldet && uhrzeit() && mqtt.connected()) {
     zeitGemeldet = true;
     helligkeitAnwenden();
     statusSenden();
   }
   // Zock-Termin: Erinnerung zur Uhrzeit, alte Termine verfallen
-  if (termin && time(nullptr) > 1600000000) {
-    time_t jetzt = time(nullptr);
-    if (jetzt > (time_t)termin + 3 * 3600) terminSetzen(0);
-    else if (jetzt >= (time_t)termin && modus == RUHE) {
+  uint32_t jetzt = uhrzeit();
+  if (termin && jetzt) {
+    if (jetzt > termin + 3 * 3600) terminSetzen(0);
+    else if (jetzt >= termin && modus == RUHE) {
       terminSetzen(0);
       setzeModus(ANZEIGE);
       ringSetzen(ring.Color(0, 255, 0), true);
@@ -1593,7 +1547,7 @@ void loop() {
     case ANFRAGE:
       if (k == 1 || k == 3) {
         sende("dabei", nullptr, nullptr, offenerTermin.c_str());
-        if (offenerTermin.length()) { uint32_t z = terminZeitpunkt(offenerTermin.c_str()); if (z) terminSetzen(z); }
+        if (uint32_t z = terminZeitpunkt(offenerTermin.c_str())) terminSetzen(z);
         melodie(TON_GESENDET, 2); zuRuhe();
       }
       else if (k == 2) { sende("nein"); melodie(TON_GESENDET, 2); zuRuhe(); }
