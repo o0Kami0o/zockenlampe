@@ -1,0 +1,9 @@
+<resources>
+  <color name="nacht">#1d1428</color>
+  <style name="Bockborne" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/nacht</item>
+    <item name="android:colorAccent">#f2b95c</item>
+    <item name="android:statusBarColor">@color/nacht</item>
+    <item name="android:navigationBarColor">@color/nacht</item>
+  </style>
+</resources>

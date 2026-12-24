@@ -2,3 +2,6 @@
 .zugang.json
 node_modules/
 build/
+android/build/
+*.keystore
+*.apk

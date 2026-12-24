@@ -224,39 +224,62 @@ void analogUhr(GFXcanvas8& c, const struct tm& tt, bool zeit, uint8_t uf) {
   c.fillCircle(cx, cy, 3, uf);
 }
 
+// ---------- Was der andere gerade spielt (laut Discord, z. B. PS5) ----------
+String spielVorschau;  // Befehl {"spiel_test":"Elden Ring"}: 30 s zum Anschauen
+uint32_t spielVorschauSeit = 0;
+String spielJetzt() {
+  return spielVorschau.length() && millis() - spielVorschauSeit < 30000 ? spielVorschau : partnerSpiel;
+}
+// Grosses Band unten, liegt ueber der Fusszeile. Lange Namen laufen hin und her.
+void spielBand(GFXcanvas8& c, uint32_t t) {
+  String s = toLcd(spielJetzt());
+  if (!s.length() || !mqtt.connected()) return;  // ohne Verbindung bleibt "keine Verbindung" sichtbar
+  c.fillRect(0, 182, 240, 58, FB(0, 0, 0));
+  c.fillRect(0, 182, 240, 3, FB(102, 255, 102));
+  String kopf = toLcd(cfg.partner) + " spielt";
+  schrift(c, kopf.length() <= 20 ? kopf : String("spielt gerade"), 190, 2, FB(102, 255, 102), -1);
+  int ueber = (int)s.length() * 18 - 3 - 224;
+  if (ueber <= 0) { schrift(c, s, 212, 3, FB(255, 255, 255), -1); return; }
+  int weg = ueber + 40, q = (t / 25) % (2 * weg);  // an beiden Enden kurz stehen bleiben
+  if (q > weg) q = 2 * weg - q;
+  c.setTextWrap(false);
+  c.setTextSize(3);
+  c.setTextColor(FB(255, 255, 255));
+  c.setCursor(8 - constrain(q - 20, 0, ueber), 212);
+  c.print(s);
+  c.setTextWrap(true);
+}
+
 void ruheMalen(uint32_t t) {
   GFXcanvas8& c = *leinwand;
   szeneMalen(c, t);
 
   // Kopf: Name des anderen, Online-Punkt, Status oder "zuletzt"
   String n = toLcd(cfg.partner);
-  int w = n.length() * 12 - 2 + 16;
-  int x = max(2, (240 - w) / 2);
-  if (!hdAktiv) {
-    c.fillRect(x + 1, 12, 10, 10, FB(0, 0, 0));
-    c.fillRect(x, 11, 10, 10, partnerOnline ? FB(102, 255, 102) : FB(102, 102, 102));
-    schrift(c, n, 10, 2, partnerOnline ? FB(255, 255, 255) : FB(204, 204, 204), x + 16);
+  if (!hdAktiv) {  // online: gruene Scheibe, offline: grauer Kreis
+    int g = n.length() <= 11 ? 3 : 2, r = g * 3;
+    int x = max(2, (240 - (int)n.length() * 6 * g - 2 * r - 4) / 2), y = 8 + g * 7 / 2;
+    c.fillCircle(x + r, y, r + 1, FB(0, 0, 0));
+    c.fillCircle(x + r, y, r, partnerOnline ? FB(102, 255, 102) : FB(153, 153, 153));
+    if (!partnerOnline) c.fillCircle(x + r, y, r - 2, FB(0, 0, 0));
+    schrift(c, n, 8, g, partnerOnline ? FB(255, 255, 255) : FB(204, 204, 204), x + 2 * r + 6);
   }
   String zeile2 = partnerOnline ? statusText(partnerStatus) : "";
   uint8_t f2 = statusFarbe(partnerStatus);
-  if (partnerSpiel.length()) {  // laut Discord (z. B. PS5)
-    zeile2 = toLcd("spielt " + partnerSpiel);
-    if (zeile2.length() > 39) zeile2 = zeile2.substring(0, 38) + ".";
-    f2 = FB(102, 255, 102);
-  } else if (!partnerOnline && partnerZuletzt) {
+  if (!partnerOnline && partnerZuletzt) {
     struct tm z, jetzt;
     time_t pz = partnerZuletzt;
     localtime_r(&pz, &z);
     time_t now = time(nullptr);
     localtime_r(&now, &jetzt);
     char b[32];
-    if (z.tm_yday == jetzt.tm_yday && z.tm_year == jetzt.tm_year) snprintf(b, sizeof(b), "zuletzt online %02d:%02d", z.tm_hour, z.tm_min);
-    else snprintf(b, sizeof(b), "zuletzt online %d.%d. %02d:%02d", z.tm_mday, z.tm_mon + 1, z.tm_hour, z.tm_min);
+    if (z.tm_yday == jetzt.tm_yday && z.tm_year == jetzt.tm_year) snprintf(b, sizeof(b), "zuletzt %02d:%02d", z.tm_hour, z.tm_min);
+    else snprintf(b, sizeof(b), "zuletzt %d.%d. %02d:%02d", z.tm_mday, z.tm_mon + 1, z.tm_hour, z.tm_min);
     zeile2 = b;
     f2 = FB(204, 204, 204);
   }
-  if (hdAktiv) { hdRuheText(c, t, n, zeile2, f2); return; }  // eigene Uhr und Schrift im HD-Stil
-  if (zeile2.length()) schrift(c, zeile2, 30, 1, f2, -1);
+  if (hdAktiv) { hdRuheText(c, t, n, zeile2, f2); spielBand(c, t); return; }  // eigene Uhr und Schrift im HD-Stil
+  if (zeile2.length()) schrift(c, zeile2, 33, 2, f2, -1);
 
   // Uhr und Datum (Stil: gross, klein, analog)
   struct tm tt;
@@ -296,6 +319,7 @@ void ruheMalen(uint32_t t) {
     snprintf(b, sizeof(b), "Diese Woche: %dx Bock, %dx dabei", wAnf + wBek, wZu);
     schrift(c, b, 228, 1, FB(255, 230, 102), -1);
   } else schrift(c, "kurz: Bock?  2x: Schnell  lang: Animation", 228, 1, FB(204, 204, 204), -1);
+  spielBand(c, t);
 }
 
 // Ersatz, wenn der Speicher fuer das ganze Bild fehlt
@@ -317,6 +341,8 @@ void bildRuhe() {
   leinwandZeigen();
 }
 
+#include "ambiente.h"  // Ring passend zum Hintergrund
+
 // ---------- Stimmungslicht (Ring in Ruhe) ----------
 void ringRuhe(uint32_t t) {
   static uint32_t letzt = 0;
@@ -324,12 +350,26 @@ void ringRuhe(uint32_t t) {
   if (t - letzt < 40) return;
   letzt = t;
   if (weckerRing()) return;  // Sonnenaufgang vor dem Wecken
+  // Der andere hat ein Spiel gestartet: 20 s gruenes Lauflicht (nachts nicht)
+  static String letztesSpiel;
+  static uint32_t spielSeit = 0;
+  String spiel = spielJetzt();
+  if (spiel != letztesSpiel) { spielSeit = spiel.length() ? (t | 1) : 0; letztesSpiel = spiel; }
+  if (spielSeit && t - spielSeit < 20000 && !istNacht()) {
+    for (int i = 0; i < RING_LEDS; i++) {
+      int schweif = (t / 80 + RING_LEDS - i) % RING_LEDS;
+      ring.setPixelColor(i, ring.Color(0, schweif < 5 ? cfg.ringHell >> schweif : 0, 0));
+    }
+    ring.show();
+    return;
+  }
   if (istNacht() || cfg.ringEffekt == "aus" || cfg.ringEffekt == "") {
     static uint32_t aus = 0;
     if (t - aus > 1000) { aus = t; ring.clear(); ring.show(); }
     return;
   }
   float k = cfg.ringHell / 255.0f;
+  if (cfg.ringEffekt == "auto") { ringAmbiente(szeneJetzt(), t, k); ring.show(); return; }
   uint8_t r = (cfg.ringFarbe >> 16) & 0xFF, g = (cfg.ringFarbe >> 8) & 0xFF, b = cfg.ringFarbe & 0xFF;
   int sz = szeneJetzt();
   bool hd = sz == 10 || sz == 11;

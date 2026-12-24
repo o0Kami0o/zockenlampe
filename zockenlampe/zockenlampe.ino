@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.12.0"
+#define FW_VERSION "1.13.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -76,7 +76,7 @@ struct Config {
   uint8_t nachtVon, nachtBis;  // Nachtmodus von/bis (volle Stunden); gleich = aus
   uint8_t hell, hellNacht;     // Display-Helligkeit 0..255 tagsueber / nachts in Ruhe
   String hg;                   // Hintergrund im Ruhebild: sterne, stadt, sonne, aquarium, regen, feuer, zufall
-  String ringEffekt;           // Stimmungslicht in Ruhe: aus, an, atmen, regenbogen, kerze
+  String ringEffekt;           // Stimmungslicht in Ruhe: auto (passend zum Bild), aus, an, atmen, regenbogen, kerze
   uint32_t ringFarbe;          // 0xRRGGBB
   uint8_t ringHell;            // 0..255
   bool ton, tonNacht;          // Ton an / nachts stumm
@@ -111,7 +111,7 @@ const TextFeld TEXTE[] = {
   {"watel", "watel", &Config::waTel, "", 0, 0},
   {"wakey", "wakey", &Config::waKey, "", 0, 0},
   {"hg", "hg", &Config::hg, "sterne", 0, C_STATUS},
-  {"reff", "ring_effekt", &Config::ringEffekt, "aus", 0, C_STATUS},
+  {"reff", "ring_effekt", &Config::ringEffekt, "auto", 0, C_STATUS},
   {"mstat", "mein_status", &Config::meinStatus, "", 0, C_STATUS},
   {"uhr", "uhr", &Config::uhr, "gross", 0, C_STATUS},
   {"uschr", "uhr_schrift", &Config::uhrSchrift, "pixel", 0, C_STATUS},
@@ -256,6 +256,8 @@ Modus modus = RUHE;
 uint32_t modusSeit = 0;
 bool partnerOnline = false;
 String partnerStatus;             // "mein_status" des anderen
+extern String spielVorschau;      // siehe ruhebild.ino
+extern uint32_t spielVorschauSeit;
 String partnerSpiel;              // was der andere laut Discord gerade spielt ("" = nichts), siehe discord.h
 String partnerDcStatus;           // Discord-Status des anderen: online, idle, dnd, offline
 String dcZustand = "aus";         // Discord-Bot: aus, verbinde, verbunden, Token falsch, ...
@@ -988,6 +990,7 @@ void befehlEmpfangen(JsonDocument& d) {
   else if (d["config"].is<JsonObject>()) configEmpfangen(d["config"].as<JsonObject>());
   else if (d["neustart"] | false) ESP.restart();
   else if (d["ping"] | false) statusSenden();
+  else if (d["spiel_test"].is<const char*>()) { spielVorschau = String(d["spiel_test"].as<const char*>()).substring(0, 60); spielVorschauSeit = millis(); }
   else if (d["wlan_neu"].is<JsonObject>()) {
     String ssid = d["wlan_neu"]["ssid"] | "", pass = d["wlan_neu"]["pass"] | "";
     ssid.trim();
@@ -1369,7 +1372,10 @@ void setup() {
   prefs.putUInt("starts", neustarts);
   partnerZuletzt = prefs.getUInt("pzul", 0);
   termin = prefs.getUInt("termin", 0);
+  bool ambienteNeu = !prefs.getBool("ambi", false);
+  if (ambienteNeu) prefs.putBool("ambi", true);
   prefs.end();
+  if (ambienteNeu) { cfg.ringEffekt = "auto"; cfgSpeichern("cfg", cfg); }  // ab 1.13.0 einmalig umstellen, danach gilt die Wahl in der App
   esp_ota_img_states_t st;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
       st == ESP_OTA_IMG_PENDING_VERIFY) {

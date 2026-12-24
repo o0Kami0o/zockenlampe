@@ -26,7 +26,7 @@ const VORSCHAU = {
 const VORSCHAU_TEXT = { gg: "GG", go: "GO" };
 
 const STATUS = [
-  ["", "nichts"],
+  ["", "Kein Status"],
   ["zockt", "Zocke gerade"],
   ["gleich", "Bin gleich da"],
   ["keine_zeit", "Keine Zeit"],
@@ -35,8 +35,8 @@ const STATUS = [
 const STATUS_TEXT = { zockt: "zockt gerade", gleich: "ist gleich da", keine_zeit: "hat keine Zeit", schlaeft: "schläft" };
 // HD: gemalte Bilder, die Lampe stellt dann auch Uhr, Schrift und Ring auf den Stil um (ab Firmware 1.7.0)
 const HD_HINTERGRUENDE = [
-  ["hd_blutmond", "Blutmond (HD, Bloodborne-Stil)"],
-  ["hd_gasse", "Blutige Gasse (HD, Bloodborne-Stil)"],
+  ["hd_blutmond", "Blutmond"],
+  ["hd_gasse", "Blutige Gasse"],
 ];
 const HINTERGRUENDE = [
   ["sterne", "Sternenhimmel"],
@@ -45,10 +45,10 @@ const HINTERGRUENDE = [
   ["aquarium", "Aquarium"],
   ["regen", "Gewitter"],
   ["feuer", "Lagerfeuer"],
-  ["jagdnacht", "Die Jagd (Bloodborne-Stil)"],
-  ["ruinenfeuer", "Leuchtfeuer (Dark-Souls-Stil)"],
-  ["drachenburg", "Drachenburg (Souls-Stil)"],
-  ["neonbucht", "Neonbucht (GTA-Stil)"],
+  ["jagdnacht", "Die Jagd"],
+  ["ruinenfeuer", "Leuchtfeuer"],
+  ["drachenburg", "Drachenburg"],
+  ["neonbucht", "Neonbucht"],
   ["atom", "Atom-Alarm"],
   ["wetter", "Passend zum Wetter"],
   ["zufall", "Jeden Tag anders"],
@@ -81,12 +81,26 @@ const DREHUNGEN = [
   ["270", "90° nach rechts"],
 ];
 const RING = [
+  ["auto", "Automatisch"],
   ["aus", "Aus"],
   ["an", "Dauerlicht"],
   ["atmen", "Atmen"],
   ["kerze", "Kerze"],
   ["regenbogen", "Regenbogen"],
 ];
+
+// Lichtfarben je Hintergrund, wie der LED-Ring bei "Automatisch" (siehe zockenlampe/ambiente.h), fuers Display etwas heller
+const LICHT = {
+  sterne: ["#5a50d8", "#b4bcff"], stadt: ["#7d3cc0", "#ffb347"], sonne: ["#ff7a2e", "#ee3aa0"], aquarium: ["#2f7bff", "#19cfa6"],
+  regen: ["#2f5fb8", "#4db8ff"], feuer: ["#d63a12", "#ff9a2e"], jagdnacht: ["#c01a30", "#6a48c8"], ruinenfeuer: ["#c4400f", "#ff8f2a"],
+  drachenburg: ["#ff7d3c", "#b0307c"], neonbucht: ["#ff2f86", "#8b4dff"], hd_blutmond: ["#d3142a", "#7c0f1c"], hd_gasse: ["#a3121f", "#ee6a26"],
+  atom: ["#4dff2e", "#1f8f16"], wetter: ["#ffcf5c", "#6fb2ff"], video: ["#b0307c", "#5a50d8"],
+};
+function lichtSetzen(el, hg) {
+  const [a, b] = LICHT[hg] || LICHT.sterne;
+  el.style.setProperty("--licht-a", a);
+  el.style.setProperty("--licht-b", b);
+}
 
 const $ = (s) => document.querySelector(s);
 const zugang = JSON.parse(localStorage.getItem("zugang") || "null");
@@ -108,6 +122,16 @@ function toast(text) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => t.classList.remove("zeigen"), 2200);
 }
+
+// Nach dem Schicken laeuft das Licht einmal um den Ring
+function ringLauf() {
+  const r = $("#ring");
+  r.classList.remove("lauf");
+  void r.offsetWidth;  // Bewegung neu starten
+  r.classList.add("lauf");
+}
+function uhrZeigen() { $("#schirm-uhr").textContent = zeitText(Date.now()); }
+setInterval(uhrZeigen, 5000);
 
 function verbindungAnzeigen(text, art = "") {
   const v = $("#verbindung");
@@ -300,6 +324,7 @@ if (gemerkt && tabs.includes(gemerkt)) reiterWaehlen(gemerkt);
 
 // ---------- Anzeige ----------
 function allesZeigen() {
+  uhrZeigen();
   partnerZeigen();
   wocheZeigen();
   lampenZeigen();
@@ -330,9 +355,13 @@ function partnerZeigen() {
   for (const el of document.querySelectorAll(".partner-name")) el.textContent = lampenName(anderer());
   $("#p-name").textContent = lampenName(anderer());
   $("#p-punkt").className = "punkt" + (p.online ? " an" : "");
+  // Buehne: so sieht die Lampe des anderen gerade aus. Offline = Ring dunkel
+  $("#ring").classList.toggle("aus", !p.online);
+  $("#schirm").dataset.hg = p.hg || "sterne";
+  lichtSetzen($("#panel-schicken"), p.hg);
   let text;
-  if (m.partner_spiel) text = `spielt ${m.partner_spiel}` + (p.online ? "" : " · Lampe offline");
-  else if (p.online) text = p.mein_status ? `online · ${STATUS_TEXT[p.mein_status] || p.mein_status}` : "online";
+  if (m.partner_spiel) text = `spielt ${m.partner_spiel}` + (p.online ? "" : ", Lampe ist offline");
+  else if (p.online) text = p.mein_status ? `online, ${STATUS_TEXT[p.mein_status] || p.mein_status}` : "online";
   else if (m.partner_zuletzt > 1.6e9) text = `zuletzt online ${wannText(m.partner_zuletzt)}`;
   else text = p.version ? "offline" : "noch keine Meldung";
   $("#p-status").textContent = text;
@@ -352,9 +381,9 @@ function lampenZeigen() {
     b.append(punkt, lampenName(n));
     const s = document.createElement("small");
     s.textContent = l.version
-      ? `${l.online ? "online" : "offline"} · v${l.version}` + (l.online ? ` · WLAN ${l.rssi} dBm` : "") + (l.online && l.nacht ? " · Nacht" : "")
+      ? `${l.online ? "online" : "offline"}, Version ${l.version}` + (l.online ? `, WLAN ${l.rssi} dBm` : "") + (l.online && l.nacht ? ", Nachtmodus" : "")
       : "noch keine Meldung";
-    if (l.dc && l.dc !== "aus") s.textContent += ` · Discord: ${l.dc}`;
+    if (l.dc && l.dc !== "aus") s.textContent += `, Discord ${l.dc}`;
     const s2 = document.createElement("small");
     s2.textContent = n === ich() ? "deine Lampe" : "die andere";
     div.append(b, s, s2);
@@ -443,6 +472,15 @@ function wlanZeigen(n, l) {
 
 function fernbedienungFuellen() {
   const n = ziel(), l = lampen[n];
+  lichtSetzen($("#panel-lampe"), l.hg);
+  // Zugeklappte Bereiche zeigen ihren aktuellen Wert
+  const name = (liste, wert) => liste.find(([w]) => w === wert)?.[1] || "";
+  const werte = {
+    display: name(UHREN, l.uhr || "gross"), ring: name(RING, l.ring_effekt || "aus"), schnell: l.schnell ?? "Bin gleich da!",
+    ton: l.ton === false ? "Aus" : name(KLAENGE, l.klang || "standard"), wlan: l.wlan || "", spiele: l.cd_name || "", wetter: l.wetter_ort || "Aus",
+    namen: l.name || "",
+  };
+  for (const [id, wert] of Object.entries(werte)) $("#w-" + id).textContent = wert;
   wlanZeigen(n, l);
   auswahlKnoepfe($("#status-chips"), STATUS, l.mein_status ?? "", (w, t) =>
     config(n, { mein_status: w }, w ? `Status: ${t}` : "Status gelöscht"));
@@ -497,7 +535,7 @@ for (const id of ["hell", "hell_nacht", "ring_hell"]) {
   $("#" + id).addEventListener("input", (e) => { prozentTexte(); live(id, Number(e.target.value)); });
 }
 $("#ring_farbe").addEventListener("input", (e) => {
-  const extra = (lampen[ziel()].ring_effekt || "aus") === "aus" ? { ring_effekt: "an" } : {};
+  const extra = ["aus", "auto"].includes(lampen[ziel()].ring_effekt || "aus") ? { ring_effekt: "an" } : {};
   clearTimeout(wartend.farbe);
   wartend.farbe = setTimeout(() => config(ziel(), { ring_farbe: e.target.value, ...extra }), 300);
 });
@@ -639,7 +677,7 @@ async function animsLaden() {
 // ---------- Schicken ----------
 document.querySelectorAll("[data-typ]").forEach((k) =>
   k.addEventListener("click", () => {
-    if (anPartner({ typ: k.dataset.typ })) toast("Geschickt!");
+    if (anPartner({ typ: k.dataset.typ })) { toast("Geschickt!"); ringLauf(); }
   }));
 
 $("#text-form").addEventListener("submit", (e) => {
@@ -759,15 +797,6 @@ if (zugang) {
   zugangDialog.querySelector("[name=user]").value = zugang.user || "";
 }
 zugangDialog.querySelector("[name=host]").placeholder = STD_HOST;
-
-// ---------- Start ----------
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-allesZeigen();
-verlaufZeigen();
-animsLaden();
-manifestLaden();
-verbinden();
-setInterval(partnerZeigen, 60e3);  // "zuletzt online heute ..." aktuell halten
 
 $("#wlan-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1241,3 +1270,12 @@ $("#eigen-senden").addEventListener("click", () => {
   tonfolgeZeigen();
 });
 tonfolgeZeigen();
+
+// ---------- Start (ganz am Ende: vorher muessen alle Listen oben geladen sein) ----------
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+allesZeigen();
+verlaufZeigen();
+animsLaden();
+manifestLaden();
+verbinden();
+setInterval(partnerZeigen, 60e3);  // "zuletzt online heute ..." aktuell halten
