@@ -10,21 +10,6 @@ const ANIM_QUELLE = "https://raw.githubusercontent.com/o0Kami0o/zockenlampe/main
 const KONTINGENT_MIN = 1_000_000;
 const KONTINGENT_MB = 1024;
 
-// Welche Figuren die Vorschau fuer jede Animation zeigt (Namen aus anim.h); leer = Schrift
-const VORSCHAU = {
-  katze: ["KATZE_A", "KATZE_B"],
-  controller: ["PAD_A", "PAD_B"],
-  gg: [],
-  herz: ["HERZ"],
-  pizza: ["PIZZA"],
-  zzz: ["MOND"],
-  rakete: ["RAKETE"],
-  pokal: ["POKAL"],
-  geist: ["GEIST"],
-  go: [],
-};
-const VORSCHAU_TEXT = { gg: "GG", go: "GO" };
-
 const STATUS = [
   ["", "Kein Status"],
   ["zockt", "Zocke gerade"],
@@ -603,58 +588,26 @@ function versionZeigen() {
 async function animsLaden() {
   let quelle = "";
   try { quelle = await (await fetch(ANIM_QUELLE, { cache: "no-store" })).text(); } catch {}
-  const palette = {};
-  for (const m of quelle.matchAll(/\{'(.)',\s*RGB\((\d+),\s*(\d+),\s*(\d+)\)\}/g)) {
-    palette[m[1]] = `rgb(${m[2]} ${m[3]} ${m[4]})`;
-  }
-  const figuren = {};
-  for (const m of quelle.matchAll(/const char\* (\w+)\[\] = \{([\s\S]*?)\};/g)) {
-    figuren[m[1]] = [...m[2].matchAll(/"([^"]*)"/g)].map((z) => z[1]);
-  }
   let liste = [];
   const block = quelle.match(/ANIMS\[\] = \{([\s\S]*?)\};/);
   if (block) liste = [...block[1].matchAll(/\{"(\w+)",\s*"([^"]*)"\}/g)].map((m) => ({ name: m[1], titel: m[2] }));
-  if (!liste.length) liste = Object.keys(VORSCHAU).map((name) => ({ name, titel: name }));
 
   const box = $("#anims");
-  box.textContent = "";
+  box.textContent = liste.length ? "" : "Die Animationen konnten nicht geladen werden. Prüfe deine Internetverbindung und öffne die App neu.";
+  const ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const a of liste) {
     const k = document.createElement("button");
     k.type = "button";
     k.className = "anim";
     k.setAttribute("aria-label", `${a.titel} schicken`);
-    const cv = document.createElement("canvas");
-    cv.width = 18; cv.height = 18;
+    const bild = new Image(90, 90);
+    bild.alt = "";
+    bild.loading = "lazy";
+    bild.src = `gifs/${a.name}${ruhig ? "-still" : ""}.png`;
     const titel = document.createElement("span");
     titel.textContent = a.titel;
-    k.append(cv, titel);
+    k.append(bild, titel);
     box.append(k);
-
-    const bilder = (VORSCHAU[a.name] || []).map((f) => figuren[f]).filter(Boolean);
-    let bild = 0;
-    const malen = () => {
-      const g = cv.getContext("2d");
-      g.fillStyle = "#100e24";
-      g.fillRect(0, 0, 18, 18);
-      if (!bilder.length) {  // ohne Figur: Schrift
-        g.fillStyle = a.name === "go" ? "#4ade80" : palette.Y || "gold";
-        g.font = "bold 9px monospace";
-        g.textAlign = "center";
-        g.fillText(VORSCHAU_TEXT[a.name] || a.name.slice(0, 2).toUpperCase(), 9, 12);
-        return;
-      }
-      const z = bilder[bild % bilder.length];
-      const ox = Math.floor((18 - z[0].length) / 2), oy = Math.floor((18 - z.length) / 2);
-      z.forEach((zeile, y) => [...zeile].forEach((c, x) => {
-        if (c === "." || !palette[c]) return;
-        g.fillStyle = palette[c];
-        g.fillRect(ox + x, oy + y, 1, 1);
-      }));
-    };
-    malen();
-    if (bilder.length > 1 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setInterval(() => { bild++; malen(); }, 400);
-    }
 
     // Antippen = an den anderen, lange druecken = nur auf eigener Lampe
     let lang = false, timer = 0;

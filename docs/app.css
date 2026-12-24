@@ -228,7 +228,7 @@ details:not(.fach) > summary { cursor: pointer; color: var(--laterne); font-weig
 /* ---------- Animationen, Woche, Verlauf ---------- */
 .anims { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.8rem, 1fr)); gap: .6rem; }
 .anim { display: grid; justify-items: center; gap: .4rem; padding: .7rem .3rem .6rem; background: var(--flaeche); user-select: none; -webkit-touch-callout: none; }
-.anim canvas { width: 64px; height: 64px; image-rendering: pixelated; border-radius: 6px; }
+.anim img { width: 100%; height: auto; aspect-ratio: 1; border-radius: .6rem; pointer-events: none; }
 .anim span { font-size: .82rem; font-weight: 500; }
 
 .woche { display: grid; grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr)); gap: .5rem; }

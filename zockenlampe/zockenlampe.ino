@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.13.0"
+#define FW_VERSION "1.14.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -37,8 +37,8 @@
 #include "standard.h"
 #include "anim.h"
 // Bildspeicher (siehe ruhebild.ino)
-extern Adafruit_GFX* animLeinwand;
-void animZeigen();
+bool leinwandHolen();
+void gifZeigen(int nr, const String& von, uint32_t t);
 void bildspeicherHolen();
 void bildspeicherFrei();
 extern uint32_t bildMs;
@@ -648,202 +648,49 @@ void benachrichtigen(const String& text) {
   platzZurueck();
 }
 
-// ---------- Animationen abspielen (Figuren in anim.h) ----------
-const int ANIM_W = 240, ANIM_H = 180;  // Bildflaeche; darunter steht der Text
-
-void figurMalen(Adafruit_GFX& cv, const Figur& f, int x0, int y0, int s, uint16_t bg) {
-  for (int y = 0; y < f.h; y++) {
-    const char* z = f.zeilen[y];
-    for (int x = 0; z[x]; x++) {
-      if (z[x] != '.') cv.fillRect(x0 + x * s, y0 + y * s, s, s, farbeVon(z[x], bg));
-    }
-  }
-}
-int figurBreite(const Figur& f) { return strlen(f.zeilen[0]); }
-
+// ---------- Animationen abspielen (gemalt in gifs.h) ----------
 // Feste Pseudo-Zufallszahl, damit Sterne von Bild zu Bild an derselben Stelle bleiben
 uint32_t hashZahl(uint32_t x) { x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return x; }
-
-struct Funke { float x, y, vx, vy; uint16_t f; int16_t leben; };
-Funke funken[90];
-
-void bildZeichnen(Adafruit_GFX& cv, const char* name, uint32_t t) {
-  if (!strcmp(name, "katze")) {
-    uint16_t bg = (t / 400) % 2 ? RGB(90, 20, 120) : RGB(20, 40, 120);  // Disco
-    cv.fillScreen(bg);
-    for (int i = 0; i < 18; i++) {  // Glitzer
-      uint32_t h = hashZahl(i * 7 + t / 200);
-      cv.fillRect(h % 236, (h >> 8) % 176, 4, 4, RGB(255, 255, 160));
-    }
-    Figur f = (t / 300) % 2 ? FIGUR(KATZE_B) : FIGUR(KATZE_A);
-    int hops = abs((int)(sinf(t / 150.0f) * 18));
-    figurMalen(cv, f, 48, 28 - hops, 9, bg);
-  } else if (!strcmp(name, "controller")) {
-    uint16_t bg = RGB(15, 25, 60);
-    cv.fillScreen(bg);
-    Figur f = (t / 250) % 2 ? FIGUR(PAD_B) : FIGUR(PAD_A);
-    int wackel = (t / 90) % 2 ? 6 : -6;
-    figurMalen(cv, f, 24 + wackel, 24, 12, bg);
-  } else if (!strcmp(name, "gg")) {
-    static uint32_t naechster = 0;
-    if (t < 50) { for (auto& p : funken) p.leben = 0; naechster = 0; }
-    cv.fillScreen(RGB(5, 5, 20));
-    if (t >= naechster) {  // neue Rakete platzt
-      naechster = t + 650;
-      uint32_t h = hashZahl(t);
-      float cx = 40 + h % 160, cy = 30 + (h >> 8) % 90;
-      uint16_t f = PALETTE[2 + (h >> 16) % (sizeof(PALETTE) / sizeof(PALETTE[0]) - 2)].f;
-      int neu = 0;
-      for (auto& p : funken) {
-        if (p.leben > 0 || neu >= 22) continue;
-        float w = neu * 6.2832f / 22, v = 2.5f + (hashZahl(neu + t) % 100) / 60.0f;
-        p = {cx, cy, cosf(w) * v, sinf(w) * v, f, 38};
-        neu++;
-      }
-    }
-    for (auto& p : funken) {
-      if (p.leben <= 0) continue;
-      p.x += p.vx; p.y += p.vy; p.vy += 0.08f; p.leben--;
-      int g = p.leben > 12 ? 5 : 3;
-      cv.fillRect((int)p.x, (int)p.y, g, g, p.f);
-    }
-    cv.setTextSize(9);
-    cv.setTextColor(RGB(255, 220, 40));
-    cv.setCursor(66, 58);
-    cv.print("GG");
-  } else if (!strcmp(name, "herz")) {
-    float puls = sinf(t / 140.0f);
-    cv.fillScreen(RGB(40 + 30 * (puls + 1), 0, 20));
-    int s = 16 + (int)(puls * 3);
-    Figur f = FIGUR(HERZ);
-    int w = figurBreite(f) * s, h = f.h * s;
-    figurMalen(cv, f, (ANIM_W - w) / 2, (ANIM_H - h) / 2, s, 0);
-  } else if (!strcmp(name, "pizza")) {
-    uint16_t bg = RGB(255, 120, 30);
-    cv.fillScreen(bg);
-    for (int i = 0; i < 10; i++) {  // fallende Mini-Pizzen
-      uint32_t h = hashZahl(i * 13);
-      int x = h % 230, y = (int)((h >> 8) % 180 + t / 6) % 190 - 10;
-      cv.fillRect(x, y, 8, 8, RGB(250, 210, 90));
-      cv.fillRect(x + 2, y + 2, 3, 3, RGB(230, 40, 60));
-    }
-    int bob = (int)(sinf(t / 200.0f) * 10);
-    figurMalen(cv, FIGUR(PIZZA), 48, 24 + bob, 12, bg);
-  } else if (!strcmp(name, "zzz")) {
-    uint16_t bg = RGB(10, 15, 50);
-    cv.fillScreen(bg);
-    for (int i = 0; i < 30; i++) {  // funkelnde Sterne
-      uint32_t h = hashZahl(i * 31);
-      bool an = ((t / 300) + i) % 4 != 0;
-      if (an) cv.fillRect(h % 236, (h >> 8) % 176, 3, 3, RGB(255, 255, 220));
-    }
-    figurMalen(cv, FIGUR(MOND), 18, 40, 10, bg);
-    for (int i = 0; i < 3; i++) {  // aufsteigende Zs
-      int phase = (t + i * 700) % 2100;
-      cv.setTextSize(2 + i);
-      cv.setTextColor(RGB(200, 220, 255));
-      cv.setCursor(140 + phase / 40 + i * 10, 140 - phase / 16 - i * 20);
-      cv.print("Z");
-    }
-  } else if (!strcmp(name, "rakete")) {
-    uint16_t bg = RGB(8, 10, 35);
-    cv.fillScreen(bg);
-    float tempo = t < 1200 ? 0.3f : 0.3f + (t - 1200) / 220.0f;  // Sterne werden schneller
-    for (int i = 0; i < 40; i++) {
-      uint32_t h = hashZahl(i * 17 + 5);
-      int y = (int)((h >> 8) % 180 + t * tempo * (1 + i % 3) / 10) % 180;
-      cv.fillRect(h % 240, y, 2, 2 + (int)tempo, RGB(200, 200, 255));
-    }
-    int y = t < 1200 ? 70 : 70 - (int)(powf((t - 1200) / 1000.0f, 2) * 55);
-    int wackel = t < 1200 ? ((t / 40) % 3) - 1 : 0;
-    Figur f = FIGUR(RAKETE);
-    figurMalen(cv, f, 93 + wackel, y, 6, bg);
-    for (int i = 0; i < 10; i++) {  // Flammen
-      int l = 8 + esp_random() % (t < 1200 ? 14 : 40);
-      int x = 105 + i * 3;
-      cv.fillRect(x, y + 78, 3, l, i % 3 == 0 ? RGB(255, 230, 120) : RGB(255, 120, 30));
-    }
-  } else if (!strcmp(name, "pokal")) {
-    uint16_t bg = RGB(50, 10, 80);
-    cv.fillScreen(bg);
-    for (int i = 0; i < 70; i++) {  // Konfetti
-      uint32_t h = hashZahl(i * 29 + 3);
-      int y = (int)((h >> 8) % 200 + t / (5 + i % 4)) % 200 - 10;
-      int x = h % 240 + (int)(sinf(t / 250.0f + i) * 6);
-      uint16_t f = PALETTE[3 + (h >> 16) % 6].f;
-      cv.fillRect(x, y, 4, (t / 120 + i) % 2 ? 6 : 3, f);
-    }
-    int bob = (int)(sinf(t / 260.0f) * 6);
-    figurMalen(cv, FIGUR(POKAL), 60, 24 + bob, 10, bg);
-    for (int i = 0; i < 4; i++) {  // Funkeln
-      if ((t / 200 + i) % 4) continue;
-      int x = 50 + (hashZahl(i + t / 800) % 140), y = 20 + (hashZahl(i * 3 + t / 800) % 120);
-      cv.fillRect(x - 6, y, 13, 2, ST77XX_WHITE);
-      cv.fillRect(x, y - 6, 2, 13, ST77XX_WHITE);
-    }
-  } else if (!strcmp(name, "geist")) {
-    uint16_t bg = RGB(25, 8, 40);
-    cv.fillScreen(bg);
-    int x = 72 + (int)(sinf(t / 420.0f) * 50), y = 8 + (int)(sinf(t / 230.0f) * 8);
-    figurMalen(cv, FIGUR(GEIST), x, y, 8, bg);
-    if (t > 2200) {
-      cv.setTextSize(5);
-      cv.setTextColor((t / 150) % 2 ? RGB(255, 230, 40) : RGB(255, 80, 80));
-      cv.setCursor(60, 125);
-      cv.print("BUH!");
-    }
-  } else if (!strcmp(name, "go")) {
-    int stufe = t / 1400;
-    static const uint16_t bgs[4] = {RGB(160, 20, 30), RGB(200, 100, 0), RGB(190, 170, 0), RGB(0, 140, 50)};
-    uint16_t bg = bgs[min(stufe, 3)];
-    if (stufe >= 3 && (t / 120) % 2) bg = RGB(0, 200, 80);
-    cv.fillScreen(bg);
-    cv.setTextColor(ST77XX_WHITE);
-    if (stufe < 3) {
-      cv.setTextSize(15);
-      cv.setCursor(76, 32);
-      cv.print(3 - stufe);
-    } else {
-      cv.setTextSize(9);
-      cv.setCursor(39, 58);
-      cv.print("GO!");
-    }
-  }
-}
 
 const int TON_ANIM[] = {1047, 90, 1319, 90, 1568, 90, 2093, 160};
 #include "klang.h"  // Klang-Themen (standard, retro, sanft, nuke)
 
 // Spielt eine Animation ca. 6 Sekunden; danach bleibt das letzte Bild als Anzeige stehen.
 void spielAnimation(const char* name, const String& von) {
-  const AnimInfo* info = nullptr;
-  for (auto& a : ANIMS) if (!strcmp(a.name, name)) info = &a;
-  if (!info) { logf("Unbekannte Animation: %s\n", name); return; }
+  int nr = 0;
+  while (nr < ANIM_ANZAHL && strcmp(ANIMS[nr].name, name)) nr++;
+  if (nr == ANIM_ANZAHL) { logf("Unbekannte Animation: %s\n", name); return; }
   setzeModus(ANZEIGE);
-  paletteModus(-1);  // Animationen malen im Farbwuerfel, nicht in der HD-Palette
-  Adafruit_GFX* cv = animLeinwand;
-  if (!cv) {  // zu wenig Speicher: nur Text zeigen
+  if (!leinwandHolen()) {  // zu wenig Speicher: nur Text zeigen
     logf("Animation: kein Speicher\n");
-    bildNachricht(0x780F, toLcd(info->titel), von, "kurz druecken = OK");
+    bildNachricht(0x780F, toLcd(ANIMS[nr].titel), von, "kurz druecken = OK");
     return;
   }
-  tft.fillRect(0, ANIM_H, 240, 240 - ANIM_H, ST77XX_BLACK);
-  textMitte(toLcd(info->titel), ANIM_H + 10, 2, ST77XX_YELLOW);
-  if (von.length()) textMitte("von " + von, ANIM_H + 36, 2);
   klang(K_ANIM);
-  uint32_t start = millis();
+  uint32_t start = millis(), bilder = 0;
   while (millis() - start < 6000) {
     esp_task_wdt_reset();
     uint32_t t = millis() - start;
-    bildZeichnen(*cv, name, t);
-    animZeigen();
+    gifZeigen(nr, von, t);
+    bilder++;
     for (int i = 0; i < RING_LEDS; i++)  // Regenbogen im Ring
       ring.setPixelColor(i, ring.gamma32(ring.ColorHSV((t * 40 + i * 65536 / RING_LEDS) & 0xFFFF)));
     ring.show();
     delay(15);
   }
   ringSetzen(ring.Color(160, 0, 255), true);
-  logf("Animation %s gespielt\n", name);
+  logf("Animation %s gespielt, %u Bilder\n", name, (unsigned)bilder);
+}
+
+// Fuer den langen Knopfdruck; Festtage nur zur passenden Zeit
+const char* zufallsAnimation() {
+  struct tm t;
+  bool zeit = getLocalTime(&t, 0);
+  bool advent = zeit && t.tm_mon == 11, neujahr = zeit && ((t.tm_mon == 11 && t.tm_mday > 29) || (t.tm_mon == 0 && t.tm_mday < 8));
+  while (true) {
+    const char* a = ANIMS[esp_random() % ANIM_ANZAHL].name;
+    if ((advent || strcmp(a, "weihnacht")) && (neujahr || strcmp(a, "neujahr"))) return a;
+  }
 }
 
 // "20:00" -> naechster solcher Zeitpunkt (heute oder morgen)
@@ -1528,7 +1375,7 @@ void loop() {
   switch (modus) {
     case RUHE:
       if (k == 2) {  // lang: zufaellige Animation an den anderen
-        const char* a = ANIMS[esp_random() % ANIM_ANZAHL].name;
+        const char* a = zufallsAnimation();
         sende("anim", nullptr, a);
         melodie(TON_GESENDET, 2);
         spielAnimation(a, "");  // selbst kurz sehen, was rausging

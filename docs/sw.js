@@ -1,6 +1,6 @@
 // Service Worker: App startet auch ohne Netz und laesst sich installieren.
 // Erst aus dem Netz laden (damit Updates sofort ankommen), sonst aus dem Zwischenspeicher.
-const SPEICHER = "zockenlampe-v15";
+const SPEICHER = "zockenlampe-v16";
 const DATEIEN = ["./", "index.html", "app.css", "app.js", "mqtt.min.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "hd-blutmond.png", "hd-gasse.png",
   "szenen/jagdnacht.svg", "szenen/ruinenfeuer.svg",
   ...["sterne", "stadt", "sonne", "aquarium", "regen", "feuer", "drachenburg", "neonbucht", "atom"].map((n) => `szenen/${n}.png`)];

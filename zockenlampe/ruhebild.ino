@@ -49,27 +49,14 @@ void himmel(GFXcanvas8& c, int y0, int y1) {
 }
 
 // Ein fester Bildspeicher fuer alles (57,6 KB), einmal beim Start geholt.
-// Ruhebild (240x240) und Animationen (240x180) teilen ihn sich abwechselnd, beide mit 8-Bit-Farbnummern.
+// Ruhebild und Animationen teilen ihn sich abwechselnd, beide mit 8-Bit-Farbnummern.
 // Staendiges Holen und Freigeben wuerde den Speicher zerstueckeln, und fuer die verschluesselten
 // Verbindungen (Server, Updates) muss genug frei bleiben.
 class Leinwand8 : public GFXcanvas8 {
  public:
   Leinwand8(uint8_t* b, int w, int h) : GFXcanvas8(w, h, false) { buffer = b; }
 };
-// Animationen malen mit normalen 16-Bit-Farben; diese Leinwand rechnet sie in den Farbwuerfel um.
-class Leinwand565 : public Leinwand8 {
- public:
-  Leinwand565(uint8_t* b) : Leinwand8(b, ANIM_W, ANIM_H) {}
-  static uint8_t nr(uint16_t c) {
-    return FB(((c >> 11) & 31) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31);
-  }
-  void drawPixel(int16_t x, int16_t y, uint16_t c) override { GFXcanvas8::drawPixel(x, y, nr(c)); }
-  void fillScreen(uint16_t c) override { GFXcanvas8::fillScreen(nr(c)); }
-  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override { GFXcanvas8::drawFastVLine(x, y, h, nr(c)); }
-  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override { GFXcanvas8::drawFastHLine(x, y, w, nr(c)); }
-};
 uint8_t* bildspeicher = nullptr;
-Adafruit_GFX* animLeinwand = nullptr;
 
 void bildspeicherHolen() {
   if (bildspeicher) return;
@@ -77,14 +64,12 @@ void bildspeicherHolen() {
   if (!bildspeicher) { Serial.println("Kein Bildspeicher!"); return; }
   leinwand = new Leinwand8(bildspeicher, 240, 240);
   leinwand->cp437(true);
-  animLeinwand = new Leinwand565(bildspeicher);
   paletteGrund();
   rauStart();
 }
 
 void bildspeicherFrei() {
-  delete leinwand; leinwand = nullptr;  // die Leinwaende besitzen den Speicher nicht
-  delete animLeinwand; animLeinwand = nullptr;
+  delete leinwand; leinwand = nullptr;  // die Leinwand besitzt den Speicher nicht
   free(bildspeicher); bildspeicher = nullptr;
 }
 
@@ -99,7 +84,6 @@ void pixelSchieben(const uint8_t* b, int w, int h) {
   }
   tft.endWrite();
 }
-void animZeigen() { pixelSchieben(bildspeicher, ANIM_W, ANIM_H); }
 
 bool leinwandHolen() { return leinwand != nullptr; }
 
@@ -147,6 +131,7 @@ void paletteModus(int nr) {
 #include "szenen.h"  // gemalte Hintergruende
 #include "kampf.h"  // Kampfszenen und Gesendet-Bild
 #include "atom.h"   // Strahlenzeichen mit Rissen
+#include "gifs.h"   // Animationen zum Verschicken
 
 void szeneMalen(GFXcanvas8& c, uint32_t t) {
   if (!hdJetzt()) paletteModus(-1);
@@ -333,6 +318,20 @@ void ruheEinfach() {
     textMitte(uhr, 100, 6, ST77XX_YELLOW);
   }
   textMitte("kurz: Bock zu zocken?", 210, 1);
+}
+
+// Ein Bild einer Animation, unten Titel und Absender
+void gifZeigen(int nr, const String& von, uint32_t t) {
+  GFXcanvas8& c = *leinwand;
+  paletteModus(-1);  // falls vorher ein HD-Bild zu sehen war
+  gifMalen(c, nr, t);
+  uint8_t* b = c.getBuffer();
+  for (int y = 184; y < 240; y++)  // nach unten dunkler, damit die Schrift lesbar bleibt
+    for (int x = 0; x < 240; x++)
+      if (BAYER[(y & 3) * 4 + (x & 3)] < (y - 182) / 2) b[y * 240 + x] = FB(0, 0, 0);
+  schrift(c, toLcd(ANIMS[nr].titel), von.length() ? 194 : 204, 2, FB(255, 255, 85), -1);
+  if (von.length()) schrift(c, "von " + von, 217, 2, FB(255, 255, 255), -1);
+  leinwandZeigen();
 }
 
 void bildRuhe() {

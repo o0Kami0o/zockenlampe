@@ -84,11 +84,13 @@ Die Lampen installieren nur **neuere** Versionen. Zum Zurueckstufen in der Updat
 | `{"typ":"anfrage","von":"Name"}` | "Bock zu zocken?" |
 | `{"typ":"dabei","von":"Name"}` / `{"typ":"nein",...}` | Antwort blau / rot |
 | `{"typ":"text","von":"Name","text":"..."}` | freier Text |
-| `{"typ":"anim","von":"Name","name":"katze"}` | Pixel-Animation, ca. 6 s |
+| `{"typ":"anim","von":"Name","name":"katze"}` | Animation, ca. 6 s |
 | `{"typ":"termin","von":"Name","zeit":"20:00"}` | "Zocken um 20:00?" Kurz druecken = zusagen (beide Lampen merken sich den Termin und erinnern), lang = absagen |
 | `{"typ":"dabei","von":"Name","termin":"20:00"}` | Zusage zu einem Termin |
 
-Animationen (eigene Pixel-Figuren in `zockenlampe/anim.h`): `katze`, `controller`, `gg`, `herz`, `pizza`, `zzz`, `rakete`, `pokal`, `geist`, `go`.
+Animationen (Liste in `zockenlampe/anim.h`, gemalt in `zockenlampe/gifs.h`): `katze`, `controller`, `gg`, `herz`, `pizza`, `zzz`, `rakete`, `pokal`, `geist`, `go`,
+ab 1.14.0 auch `levelup`, `drache`, `tot`, `kaffee`, `weihnacht`, `neujahr`, `ufo`, `duell`.
+Bilder fuer die Web-App neu erzeugen: `node werkzeug/szenen-vorschau.mjs --gifs docs/gifs` (Hintergruende: `--app docs/szenen`).
 An der Lampe: Knopf **lang** druecken = zufaellige Animation an den anderen.
 
 ## Handy-Benachrichtigung (optional)
@@ -105,3 +107,9 @@ Schluessel zurueck. Dann
 `node werkzeug/lampe.mjs cmd 1 '{"config":{"watel":"+49...","wakey":"123456"}}'`
 
 Ausschalten: denselben Wert auf `""` setzen. Testen: `{"test_nachricht":true}`.
+
+## Android-App
+
+`android/` ist eine kleine Huelle, die die Web-App zeigt. Bauen ohne Gradle (JDK 17, Android SDK 35):
+`bash android/bauen.sh SCHLUESSEL.keystore PASSWORT.txt Bockborne.apk 1 1.0`. Schluessel und Passwort gehoeren nicht ins Repository.
+Grenzen: keine Systemmeldungen, solange die App zu ist (dafuer die Handy-Benachrichtigung oben nutzen).
