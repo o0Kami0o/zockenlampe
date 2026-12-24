@@ -52,6 +52,11 @@ class Leinwand {
 }
 const umgebung = `
 const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+let GLCD = null;  // 5x7-Schrift der Adafruit-Bibliothek, nur fuer --nachrichten
+const schrift = (c, s, y, g, f, x) => { if (!GLCD) return; if (x < 0) x = Math.max(0, int((240 - (s.length * 6 * g - g)) / 2)); const rand = g > 2 ? 2 : 1;
+  const druck = (ox, oy, fa) => { for (let n = 0; n < s.length; n++) for (let k = 0; k < 5; k++) for (let z = 0; z < 8; z++) if ((GLCD[s.charCodeAt(n) * 5 + k] >> z) & 1) c.fillRect(ox + (n * 6 + k) * g, oy + z * g, g, g, fa); };
+  for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (i || j) druck(x + i * rand, y + j * rand, FB(0,0,0));
+  if (g > 3) druck(x + g - 1, y + g - 1, FB(0,0,0)); druck(x, y, f); };
 let feinAktiv = false, jetztMs = 0; const millis = () => jetztMs;
 const FB = (r,g,b) => 16*int((r+42)/85) + 4*int((g+42)/85) + int((b+42)/85);
 const extra = (n,r,g,b) => { PAL[248+n] = RGB(r,g,b); return 248+n; };
@@ -61,10 +66,11 @@ const dickeLinie = (c,x0,y0,x1,y1,d,f) => { const n = Math.max(1,int(Math.hypot(
 const sterneStreuen = (c,anzahl,yMax,t) => { for (let i=0;i<anzahl;i++) { const h=hashZahl(i*7919+3), x=h%240, y=(h>>>9)%yMax, s=Math.sin(t/700+i*1.7);
   const f = s>0.6?FB(255,255,255):s>-0.2?FB(153,153,204):FB(102,102,153), g=(i%6==0&&s>0.6)?2:1; c.fillRect(x,y,g,g,f); } };
 `;
-const quelle = uebersetzen(readFileSync(new URL("szenen.h", ORDNER), "utf8")) + uebersetzen(readFileSync(new URL("atom.h", ORDNER), "utf8")) + uebersetzen(readFileSync(new URL("gifs.h", ORDNER), "utf8"));
+const quelle = uebersetzen(readFileSync(new URL("szenen.h", ORDNER), "utf8")) + uebersetzen(readFileSync(new URL("atom.h", ORDNER), "utf8")) + uebersetzen(readFileSync(new URL("gifs.h", ORDNER), "utf8"))
+  + uebersetzen(readFileSync(new URL("nachrichten.h", ORDNER), "utf8")).replace(/\.length\(\)/g, ".length");
 const NAMEN = ["szeneSterne", "szeneStadt", "szeneSonne", "szeneAquarium", "szeneRegen", "szeneFeuer", "szeneDrachenburg", "szeneNeonbucht", "szeneAtom"];
 const szenen = new Function("PAL", "RGB", "int",
-  `${umgebung}${quelle}\nrauStart(); return { ${NAMEN.join(", ")}, gifMalen, zeit: (t) => { jetztMs = t; } };`)(PAL, RGB, int);
+  `${umgebung}${quelle}\nrauStart(); return { ${NAMEN.join(", ")}, gifMalen, nachrichtMalen, zeile, schriftArt: (z) => { GLCD = z; }, zeit: (t) => { jetztMs = t; } };`)(PAL, RGB, int);
 
 // Uhr 13:37 in der Pixelschrift, um die Lesbarkeit zu sehen
 const ZIFFER = { 1: ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."], 3: ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."], 7: ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."], ":": [".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."] };
@@ -93,6 +99,24 @@ const pngDatei = (b, h, art, roh, ...mehr) => {
 // Animationen: --gifs-blatt datei.png [zeit_ms] = Uebersicht;  --gifs ordner = je Animation ein bewegtes PNG und ein Standbild
 const GIFS = [...readFileSync(new URL("anim.h", ORDNER), "utf8").matchAll(/^  \{"(\w+)", "/gm)].map((m) => m[1]);
 const gifBild = (nr, t) => { const c = new Leinwand(); szenen.zeit(t); szenen.gifMalen(c, nr, t); return c; };
+if (aus === "--nachrichten") {  // bild.png glcdfont.c: alle Nachrichten und die Ruhebilder mit Textzeilen
+  const text = readFileSync(zeiten[1], "utf8").replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, "");
+  szenen.schriftArt(text.slice(text.indexOf("{")).match(/0x[0-9A-Fa-f]{2}/g).map(Number));
+  const t = +(zeiten[2] ?? 2300), N = [[0, "Bock zu zocken?", "Sir Galahad fragt", "kurz: Ja", "lang: Nein"], [1, "Zocken um 20:30?", "Sir Galahad fragt", "kurz: Ja", "lang: Nein"],
+    [2, "Bin dabei!", "Sir Galahad", "kurz: OK", ""], [3, "Heute nicht", "Sir Galahad", "kurz: OK", ""], [4, "Bin gleich da!", "Sir Galahad", "kurz: OK", ""],
+    [4, "Muss noch kurz einkaufen, danach koennen wir direkt mit dem naechsten Boss weitermachen. Bis gleich!", "Sir Galahad", "kurz: OK", ""], [5, "Elden Ring 2 ist da!", "Heute ist Release!", "kurz: OK", ""], [0, "Zeit zum Zocken!", "mit Sir Galahad", "kurz: OK", ""], [2, "Bin dabei! 20:30", "Sir Galahad", "kurz: OK", ""]];
+  const bilder = N.map(([a, ...r]) => { const c = new Leinwand(); szenen.zeit(t); szenen.nachrichtMalen(c, a, ...r, 1230, t); return c.b.slice().reduce((o, v, i) => { o.set(PAL[v], i * 3); return o; }, Buffer.alloc(240 * 240 * 3)); });
+  for (const n of NAMEN) {
+    const c = new Leinwand(); szenen.zeit(t); szenen[n](c, t);
+    const F = (r, g, b) => 16 * int((r + 42) / 85) + 4 * int((g + 42) / 85) + int((b + 42) / 85);
+    szenen.zeile(c, "bin gleich da", 36, 2, F(255, 255, 102)); szenen.zeile(c, "Do 24. Dez", 122, 2, F(255, 255, 255)); szenen.zeile(c, "9 Grad, Regen", 148, 2, F(255, 255, 255)); szenen.zeile(c, "kurz: Bock?", 218, 2, F(255, 255, 255));
+    bilder.push(c.b.slice().reduce((o, v, i) => { o.set(PAL[v], i * 3); return o; }, Buffer.alloc(240 * 240 * 3)));
+  }
+  const sp = 6, B = sp * 240, H = Math.ceil(bilder.length / sp) * 240, roh = Buffer.alloc((B * 3 + 1) * H);
+  bilder.forEach((b, n) => { for (let y = 0; y < 240; y++) b.copy(roh, (Math.floor(n / sp) * 240 + y) * (B * 3 + 1) + 1 + (n % sp) * 720, y * 720, y * 720 + 720); });
+  writeFileSync(zeiten[0], pngDatei(B, H, 2, roh));
+  process.exit();
+}
 if (aus === "--gifs-zeiten") {  // datei.png "drache,duell" "300,900,1500" = Zeilen: Animation, Spalten: Zeit
   const wer = zeiten[1].split(","), wann = zeiten[2].split(",").map(Number), B = wann.length * 240, H = wer.length * 240, roh = Buffer.alloc((B * 3 + 1) * H);
   wer.forEach((name, z) => wann.forEach((t, sp) => {

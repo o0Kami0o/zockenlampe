@@ -356,7 +356,7 @@ void extrasSchleife() {
     sysZahl("cdfest", gefeiert);
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(0, 200, 255), true);
-    bildNachricht(0x0210, toLcd(cfg.cdName.c_str()) + " ist da!", "", "Heute ist Release!   kurz druecken = OK");
+    nachrichtZeigen(5, toLcd(cfg.cdName.c_str()) + " ist da!", "Heute ist Release!", "kurz: OK", "", -1);
     klang(K_ANIM);
   }
 }

@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.14.1"
+#define FW_VERSION "1.15.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -39,6 +39,9 @@
 // Bildspeicher (siehe ruhebild.ino)
 bool leinwandHolen();
 void gifZeigen(int nr, const String& von, uint32_t t);
+void nachrichtZeigen(int art, const String& titel, const String& kopf, const char* k1, const char* k2, int zeit);
+void nachrichtAnimieren();
+void nachrichtWeg();
 void bildspeicherHolen();
 void bildspeicherFrei();
 extern uint32_t bildMs;
@@ -412,12 +415,13 @@ const int TON_GESENDET[] = {1568, 80};
 // ---------- Modus ----------
 void zuRuhe() {
   modus = RUHE; modusSeit = millis();
+  nachrichtWeg();
   ringSetzen(0, false);
   bildRuhe();
   helligkeitAnwenden();
 }
 void setzeModus(Modus m) {
-  modus = m; modusSeit = millis(); helligkeitAnwenden();
+  modus = m; modusSeit = millis(); nachrichtWeg(); helligkeitAnwenden();
 }
 
 // ---------- Statistik ----------
@@ -715,8 +719,7 @@ void nachrichtEmpfangen(JsonDocument& d) {
   const char* typ = d["typ"] | "";
   auto ist = [typ](const char* t) { return !strcmp(typ, t); };
   String vonRoh = d["von"] | cfg.partner.c_str(), von = toLcd(vonRoh), meldung;  // meldung geht an Discord/WhatsApp
-  const char* wahl = "kurz druecken = Bin dabei   lang = Heute nicht";
-  const char* okText = "kurz druecken = OK";
+  const char *ja = "kurz: Ja", *nein = "lang: Nein", *ok = "kurz: OK";
   statRx++;
   offenerTermin = "";
   if (ist("termin")) {
@@ -724,14 +727,15 @@ void nachrichtEmpfangen(JsonDocument& d) {
     offenerTermin = d["zeit"] | "";
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(255, 160, 0), true);
-    bildNachricht(0x8200, "Zocken um " + offenerTermin + "?", von, wahl);
+    int z[2];
+    nachrichtZeigen(1, "Zocken um " + offenerTermin + "?", von + " fragt", ja, nein, hhmmLesen(offenerTermin.c_str(), z) ? z[0] * 60 + z[1] : -1);
     klang(K_ANFRAGE);
     meldung = " fragt: zocken um " + offenerTermin + "?";
   } else if (ist("anfrage")) {
     wocheZaehlen(wBek);
     setzeModus(ANFRAGE);
     ringSetzen(ring.Color(0, 255, 0), true);
-    bildNachricht(0x0400, "Bock zu zocken?", von, wahl);
+    nachrichtZeigen(0, "Bock zu zocken?", von + " fragt", ja, nein, -1);
     klang(K_ANFRAGE);
     meldung = " hat Bock zu zocken!";
   } else if (ist("dabei")) {
@@ -740,19 +744,19 @@ void nachrichtEmpfangen(JsonDocument& d) {
     ringSetzen(ring.Color(0, 80, 255), false);
     String um = d["termin"] | "";
     if (uint32_t z = terminZeitpunkt(um.c_str())) terminSetzen(z);
-    bildNachricht(0x001F, um.length() ? "Bin dabei! " + um : String("Bin dabei!"), von, okText);
+    nachrichtZeigen(2, um.length() ? "Bin dabei! " + um : String("Bin dabei!"), von, ok, "", -1);
     klang(K_DABEI);
     meldung = " ist dabei!";
   } else if (ist("nein")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(255, 0, 0), false);
-    bildNachricht(0xA000, "Heute nicht", von, okText);
+    nachrichtZeigen(3, "Heute nicht", von, ok, "", -1);
     klang(K_NEIN);
     meldung = ": heute nicht.";
   } else if (ist("text")) {
     setzeModus(ANZEIGE);
     ringSetzen(ring.Color(160, 0, 255), true);
-    bildNachricht(0x780F, toLcd(d["text"] | ""), von, okText);
+    nachrichtZeigen(4, toLcd(d["text"] | ""), von, ok, "", -1);
     klang(K_TEXT);
   } else if (ist("anim")) {
     wocheZaehlen(wAnim);
@@ -845,6 +849,7 @@ void befehlEmpfangen(JsonDocument& d) {
     statusSenden();
   }
   else if (d["wlan_weg"].is<const char*>()) { wlanVergessen(d["wlan_weg"].as<const char*>()); statusSenden(); }
+  else if (d["wlan_test"] | false) { WiFi.disconnect(); WiFi.begin("gibt-es-nicht", "gibt-es-nicht"); }  // tut so, als waere das WLAN weg
   else if (d["wlan_wechseln"].is<const char*>()) wlanWechseln(d["wlan_wechseln"].as<const char*>());
   else if (d["termin_loeschen"] | false) terminSetzen(0);
   else if (d["anim"].is<const char*>()) spielAnimation(d["anim"], "");  // nur auf dieser Lampe zeigen
@@ -1087,26 +1092,41 @@ bool wlanVergessen(const String& ssid) {
   logf("WLAN vergessen: %s\n", ssid.c_str());
   return true;
 }
-// Staerkstes bekanntes WLAN in Reichweite verbinden (oder nur das genannte). Dauert hoechstens ~20 s.
+// Bekannte WLANs in Reichweite probieren, das staerkste zuerst (oder nur das genannte)
 bool wlanBekanntVerbinden(const char* nur = nullptr) {
   if (!wlanAnzahl) return false;
   WiFi.mode(WIFI_STA);
-  int n = WiFi.scanNetworks();
-  int beste = -1, besteRssi = -1000;
-  for (int k = 0; k < n; k++)
-    for (int i = 0; i < wlanAnzahl; i++)
-      if (WiFi.SSID(k) == wlans[i].ssid && (!nur || wlans[i].ssid == nur) && WiFi.RSSI(k) > besteRssi) {
-        beste = i;
-        besteRssi = WiFi.RSSI(k);
-      }
-  WiFi.scanDelete();
-  if (beste < 0) { logf("Kein bekanntes WLAN in Reichweite\n"); return false; }
-  logf("Verbinde mit %s (%d dBm)\n", wlans[beste].ssid.c_str(), besteRssi);
+  // Solange der Funkchip selbst noch das alte WLAN zurueckholen will, lehnt er jede Suche ab.
+  // Bis 1.14.1 fand die Lampe deshalb nach einem Ausfall kein anderes WLAN.
+  WiFi.setAutoReconnect(false);
   WiFi.disconnect();
-  WiFi.begin(wlans[beste].ssid.c_str(), wlans[beste].pass.c_str());
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { esp_task_wdt_reset(); delay(100); }
-  return WiFi.status() == WL_CONNECTED;
+  delay(200);
+  int n = WiFi.scanNetworks();
+  if (n <= 0) { delay(500); n = WiFi.scanNetworks(); }
+  int staerke[WLAN_MAX];
+  for (int i = 0; i < wlanAnzahl; i++) {
+    staerke[i] = -1000;
+    for (int k = 0; k < n; k++)
+      if (WiFi.SSID(k) == wlans[i].ssid && (!nur || wlans[i].ssid == nur)) staerke[i] = max(staerke[i], (int)WiFi.RSSI(k));
+  }
+  WiFi.scanDelete();
+  logf("WLAN-Suche: %d gefunden\n", n);
+  bool ok = false;
+  while (!ok) {
+    int beste = 0;
+    for (int i = 1; i < wlanAnzahl; i++) if (staerke[i] > staerke[beste]) beste = i;
+    if (staerke[beste] == -1000) break;  // keins (mehr) uebrig
+    logf("Verbinde mit %s (%d dBm)\n", wlans[beste].ssid.c_str(), staerke[beste]);
+    staerke[beste] = -1000;
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(wlans[beste].ssid.c_str(), wlans[beste].pass.c_str());
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { esp_task_wdt_reset(); delay(100); }
+    ok = WiFi.status() == WL_CONNECTED;
+    if (!ok) { WiFi.setAutoReconnect(false); WiFi.disconnect(); delay(200); }
+  }
+  WiFi.setAutoReconnect(true);
+  return ok;
 }
 // Per App auf ein bestimmtes gespeichertes WLAN wechseln; klappt es nicht, zurueck zum alten.
 void wlanWechseln(const String& ssid) {
@@ -1120,11 +1140,14 @@ void wlanWechseln(const String& ssid) {
 
 // ---------- WLAN + Einstellungen per Handy ----------
 void wlanEinrichten(bool erzwingen) {
-  if (!erzwingen && wlanBekanntVerbinden()) return;  // ein gespeichertes WLAN ist da
+  // dreimal suchen: ein Handy-Hotspot ist oft nicht beim ersten Mal zu sehen
+  if (!erzwingen) for (int i = 0; i < 3; i++) if (wlanBekanntVerbinden()) return;
   WiFiManager wm;
   wm.setTitle("Bockborne");
   wm.setConnectTimeout(20);
-  wm.setConfigPortalTimeout(300);  // nach 5 Min ohne Eingabe neu starten und nochmal versuchen
+  // Ohne Eingabe neu starten und nochmal suchen; bei schon bekannten WLANs frueher (z. B. Router startet nach Stromausfall noch)
+  wm.setConfigPortalTimeout(wlanAnzahl && !erzwingen ? 120 : 300);
+  wm.setAPClientCheck(true);  // nicht, solange ein Handy verbunden ist
 
   char nr[4], port[8];
   snprintf(nr, sizeof(nr), "%d", cfg.nr);
@@ -1286,14 +1309,14 @@ void loop() {
   static uint32_t getrenntSeit = 0;
   esp_task_wdt_reset();
 
-  // WLAN weg (z. B. Lampe woanders hingetragen): nach 1 Min alle 2 Min die gespeicherten WLANs probieren
+  // WLAN weg (z. B. Router oder Hotspot aus): nach 15 s alle 30 s die gespeicherten WLANs probieren
   static uint32_t wlanWegSeit = 0, wlanVersuch = 0;
   if (WiFi.status() == WL_CONNECTED) wlanWegSeit = 0;
   else {
     if (!wlanWegSeit) wlanWegSeit = millis();
-    if (millis() - wlanWegSeit > 60000 && millis() - wlanVersuch > 120000) {
-      wlanVersuch = millis();
+    if (modus != WECKER && millis() - wlanWegSeit > 15000 && millis() - wlanVersuch > 30000) {
       if (wlanBekanntVerbinden()) logf("WLAN wieder da: %s\n", WiFi.SSID().c_str());
+      wlanVersuch = millis();
     }
   }
 
@@ -1364,7 +1387,7 @@ void loop() {
       terminSetzen(0);
       setzeModus(ANZEIGE);
       ringSetzen(ring.Color(0, 255, 0), true);
-      bildNachricht(0x0400, "Zeit zum Zocken!", toLcd(cfg.partner), "kurz druecken = OK");
+      nachrichtZeigen(0, "Zeit zum Zocken!", "mit " + toLcd(cfg.partner), "kurz: OK", "", -1);
       klang(K_ANFRAGE);
     }
   }
@@ -1384,8 +1407,8 @@ void loop() {
         sende("text", cfg.schnell.c_str());
         melodie(TON_GESENDET, 2);
         setzeModus(ANZEIGE);
-        bildNachricht(0x780F, toLcd(cfg.schnell), "", "gesendet");
-        delay(1500);
+        nachrichtZeigen(4, toLcd(cfg.schnell), "Gesendet!", "", "", -1);
+        for (uint32_t t0 = millis(); millis() - t0 < 2000;) nachrichtAnimieren();
         zuRuhe();
       } else if (k == 1) {
         sende("anfrage");
@@ -1423,6 +1446,7 @@ void loop() {
   dcSchleife();
   if (modus == RUHE) ruheAnimieren();
   else if (modus == WARTEN) gesendetAnimieren();
+  else if (modus == ANFRAGE || modus == ANZEIGE) nachrichtAnimieren();
   static uint32_t letzteHelligkeit = 0;
   if (millis() - letzteHelligkeit > 10000) {  // Uebergang Tag/Nacht
     letzteHelligkeit = millis();

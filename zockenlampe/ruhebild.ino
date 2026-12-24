@@ -137,6 +137,7 @@ void paletteModus(int nr) {
 #include "kampf.h"  // Kampfszenen und Gesendet-Bild
 #include "atom.h"   // Strahlenzeichen mit Rissen
 #include "gifs.h"   // Animationen zum Verschicken
+#include "nachrichten.h"  // "Bock zu zocken?" und andere Nachrichten
 
 void szeneMalen(GFXcanvas8& c, uint32_t t) {
   if (!hdJetzt()) paletteModus(-1);
@@ -164,10 +165,14 @@ void szeneMalen(GFXcanvas8& c, uint32_t t) {
 void schrift(GFXcanvas8& c, const String& s, int y, int groesse, uint8_t farbe, int x) {
   int w = s.length() * 6 * groesse - groesse;
   if (x < 0) x = max(0, (240 - w) / 2);
-  int sch = max(1, groesse / 2);
+  int rand = groesse > 2 ? 2 : 1;  // schwarzer Rand rundum, damit man die Schrift auf jedem Bild lesen kann
+  c.setTextWrap(false);
   c.setTextSize(groesse);
   c.setTextColor(FB(0, 0, 0));
-  c.setCursor(x + sch, y + sch); c.print(s);
+  for (int j = -1; j < 2; j++)
+    for (int i = -1; i < 2; i++)
+      if (i || j) { c.setCursor(x + i * rand, y + j * rand); c.print(s); }
+  if (groesse > 3) { c.setCursor(x + groesse - 1, y + groesse - 1); c.print(s); }
   c.setTextColor(farbe);
   c.setCursor(x, y); c.print(s);
 }
@@ -240,6 +245,18 @@ void spielBand(GFXcanvas8& c, uint32_t t) {
   c.setTextWrap(true);
 }
 
+// Unterste Zeile: im Wechsel, was der Knopf macht, und die Woche
+String fussZeile(uint32_t t, uint8_t& f) {
+  f = FB(255, 255, 255);
+  if (!mqtt.connected()) { f = FB(255, 102, 102); return "keine Verbindung"; }
+  int i = (t / 4000) % 4;
+  if (i == 0) return "kurz: Bock?";
+  if (i == 1) return "2x: Schnellantwort";
+  if (i == 2 || wAnf + wBek == 0) return "lang: Animation";
+  f = FB(255, 230, 102);
+  return "Woche: " + String(wAnf + wBek) + "x Bock";
+}
+
 void ruheMalen(uint32_t t) {
   GFXcanvas8& c = *leinwand;
   szeneMalen(c, t);
@@ -269,7 +286,7 @@ void ruheMalen(uint32_t t) {
     f2 = FB(204, 204, 204);
   }
   if (hdAktiv) { hdRuheText(c, t, n, zeile2, f2); spielBand(c, t); return; }  // eigene Uhr und Schrift im HD-Stil
-  if (zeile2.length()) schrift(c, zeile2, 33, 2, f2, -1);
+  if (zeile2.length()) zeile(c, zeile2, 36, 2, f2);
 
   // Uhr und Datum (Stil: gross, klein, analog)
   struct tm tt;
@@ -294,21 +311,17 @@ void ruheMalen(uint32_t t) {
   if (zeit) {
     char datum[24];
     snprintf(datum, sizeof(datum), "%s %d. %s", WOCHENTAG[tt.tm_wday], tt.tm_mday, MONAT[tt.tm_mon]);
-    schrift(c, datum, yDatum, 2, FB(204, 204, 255), -1);
+    zeile(c, datum, yDatum, 2, FB(255, 255, 255));
   }
 
   // Zock-Termin, Countdown, Wetter und Serie im Wechsel (extras.h)
   String zusatz;
   uint8_t zf;
-  if (zusatzZeile(t, zusatz, zf)) schrift(c, zusatz, yTermin, 2, zf, -1);
+  if (zusatzZeile(t, zusatz, zf)) zeile(c, zusatz, yTermin, 2, zf);
 
-  // Fuss
-  if (!mqtt.connected()) schrift(c, "keine Verbindung", 228, 1, FB(255, 102, 102), -1);
-  else if (wAnf + wBek > 0 && (t / 6000) % 2) {  // abwechselnd: Wochenstatistik
-    char b[40];
-    snprintf(b, sizeof(b), "Diese Woche: %dx Bock, %dx dabei", wAnf + wBek, wZu);
-    schrift(c, b, 228, 1, FB(255, 230, 102), -1);
-  } else schrift(c, "kurz: Bock?  2x: Schnell  lang: Animation", 228, 1, FB(204, 204, 204), -1);
+  uint8_t ff;
+  String fuss = fussZeile(t, ff);
+  zeile(c, fuss, 218, 2, ff);
   spielBand(c, t);
 }
 
@@ -325,11 +338,32 @@ void ruheEinfach() {
   textMitte("kurz: Bock zu zocken?", 210, 1);
 }
 
+// ---------- Nachrichten (gemalt in nachrichten.h) ----------
+int nachrichtArt = -1, nZeit = -1;  // -1 = keine Nachricht zu sehen
+String nTitel, nKopf, nK1, nK2;
+void nachrichtAnimieren() {
+  if (nachrichtArt < 0 || !leinwandHolen()) return;
+  fuellStart();
+  paletteModus(-1);  // falls vorher ein HD-Bild zu sehen war
+  nachrichtMalen(*leinwand, nachrichtArt, nTitel, nKopf, nK1, nK2, nZeit, millis());
+  fuellStopp();
+  leinwandZeigen();
+}
+void nachrichtZeigen(int art, const String& titel, const String& kopf, const char* k1, const char* k2, int zeit) {
+  if (!leinwandHolen()) { bildNachricht(0x780F, titel, kopf, k1); return; }  // zu wenig Speicher: nur Text
+  nTitel = titel; nKopf = kopf; nK1 = k1; nK2 = k2; nZeit = zeit;
+  nachrichtArt = art;
+  nachrichtAnimieren();
+}
+void nachrichtWeg() { nachrichtArt = -1; }
+
 // Ein Bild einer Animation, unten Titel und Absender
 void gifZeigen(int nr, const String& von, uint32_t t) {
   GFXcanvas8& c = *leinwand;
   paletteModus(-1);  // falls vorher ein HD-Bild zu sehen war
+  fuellStart();
   gifMalen(c, nr, t);
+  fuellStopp();
   uint8_t* b = c.getBuffer();
   for (int y = 184; y < 240; y++)  // nach unten dunkler, damit die Schrift lesbar bleibt
     for (int x = 0; x < 240; x++)

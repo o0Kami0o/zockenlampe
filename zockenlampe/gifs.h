@@ -181,13 +181,11 @@ void gifKatze(GFXcanvas8& c, uint32_t t) {
 }
 
 // ---------- Controller ----------
-void gifController(GFXcanvas8& c, uint32_t t) {
-  feinePalette();
-  rampe(R0, 4, 6, 26, 14, 40, 118, 70, 180, 255);
+void controllerFarben() {
   rampe(R1, 52, 56, 82, 176, 184, 208, 255, 255, 255);
   rampe(R2, 6, 6, 12, 34, 36, 52, 128, 134, 160);
-  strahlen(c, 120, 100, R0, 46, 84, t * 2);
-  int x = 120 + ((t / 70) % 2 ? 3 : -3), y = 94 + int(sinf(t / 240.0f) * 6);
+}
+void controllerBild(GFXcanvas8& c, int x, int y, uint32_t t) {
   for (int i = 0; i < 3; i++) {  // Vibration
     int r = 78 + i * 13 + int(t / 40) % 13;
     for (int k = -9; k < 10; k++) { px(c, x - int(cosf(k * 0.05f) * r * 1.12f), y + int(sinf(k * 0.05f) * r) + 8, R0 + 30 - i * 6); px(c, x + int(cosf(k * 0.05f) * r * 1.12f), y + int(sinf(k * 0.05f) * r) + 8, R0 + 30 - i * 6); }
@@ -208,6 +206,13 @@ void gifController(GFXcanvas8& c, uint32_t t) {
     int dx = int(sinf(t / 130.0f + i) * 5), dy = int(cosf(t / 170.0f) * 4);
     oval(c, x + i * 29, y + 21, 16, 15, R2, 0, 60); oval(c, x + i * 29 + dx, y + 19 + dy, 12, 11, R2, 40, 260);
   }
+}
+void gifController(GFXcanvas8& c, uint32_t t) {
+  feinePalette();
+  rampe(R0, 4, 6, 26, 14, 40, 118, 70, 180, 255);
+  controllerFarben();
+  strahlen(c, 120, 100, R0, 46, 84, t * 2);
+  controllerBild(c, 120 + ((t / 70) % 2 ? 3 : -3), 94 + int(sinf(t / 240.0f) * 6), t);
 }
 
 // ---------- GG ----------

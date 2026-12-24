@@ -423,6 +423,16 @@ int hdUhr(GFXcanvas8& c, const HdFont& f, const char* uhr, bool blink, uint8_t f
 }
 
 // ---------- Uhr, Name und Status im HD-Stil ----------
+void platte(GFXcanvas8& c, int x, int y, int w, int h, uint8_t f, int dicht);  // nachrichten.h
+void knopfBild(GFXcanvas8& c, const String& s, int x, int y, uint8_t f);
+void zeile(GFXcanvas8& c, const String& s, int y, int g, uint8_t f);
+String fussZeile(uint32_t t, uint8_t& f);
+// Textzeile auf dunkler Flaeche
+void hdZeile(GFXcanvas8& c, const char* s, int basis, uint8_t f) {
+  int w = hdBreite(HD_TEXT, s);
+  platte(c, (240 - w) / 2 - 6, basis - 16, w + 12, 22, FB(0, 0, 0), 13);
+  hdText(c, HD_TEXT, s, -1, basis, f, 1);
+}
 static const char* HD_TAG[] = {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"};
 static const char* HD_MONAT[] = {"Januar", "Februar", "M\x84rz", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"};
 
@@ -434,7 +444,7 @@ void hdRuheText(GFXcanvas8& c, uint32_t t, const String& name, const String& zei
   c.fillTriangle(x - 13, 22, x - 8, 16, x - 3, 22, stein);
   c.fillTriangle(x - 13, 22, x - 8, 28, x - 3, 22, stein);
   hdText(c, HD_TITEL, name.c_str(), x, 30, partnerOnline ? R_ELFENBEIN : FB(153, 153, 153));
-  if (zeile2.length()) hdText(c, HD_KLEIN, zeile2.c_str(), -1, 48, f2, 1);
+  if (zeile2.length()) hdZeile(c, zeile2.c_str(), 52, f2);
 
   struct tm tt;
   bool zeit = getLocalTime(&tt, 0);
@@ -450,21 +460,14 @@ void hdRuheText(GFXcanvas8& c, uint32_t t, const String& name, const String& zei
   if (zeit) {
     char datum[40];
     snprintf(datum, sizeof(datum), "%s, %d. %s", HD_TAG[tt.tm_wday], tt.tm_mday, HD_MONAT[tt.tm_mon]);
-    hdText(c, HD_TEXT, datum, -1, 146, R_GOLD);
+    hdZeile(c, datum, 146, R_GOLD);
   }
   String zusatz;
   uint8_t zf;
-  if (zusatzZeile(t, zusatz, zf)) hdText(c, HD_TEXT, zusatz.c_str(), -1, 170, zf);
-  String fuss;
-  uint8_t ff = FB(204, 204, 204);
-  if (!mqtt.connected()) { fuss = "keine Verbindung"; ff = R_BLUTHELL; }
-  else if (wAnf + wBek > 0 && (t / 6000) % 2) {
-    char b[48];
-    snprintf(b, sizeof(b), "Diese Woche: %dx Bock, %dx dabei", wAnf + wBek, wZu);
-    fuss = b; ff = R_GOLD;
-  } else fuss = "kurz: Bock?   2x: Schnell   lang: Animation";
-  if (hdBreite(HD_KLEIN, fuss.c_str()) <= 236) hdText(c, HD_KLEIN, fuss.c_str(), -1, 234, ff, 1);
-  else schrift(c, fuss, 228, 1, ff, -1);
+  if (zusatzZeile(t, zusatz, zf)) hdZeile(c, zusatz.c_str(), 172, zf);
+  uint8_t ff;
+  String fuss = fussZeile(t, ff);
+  hdZeile(c, fuss.c_str(), 230, ff);
 }
 
 // ---------- Gesendet im HD-Stil: der Jaeger erklimmt einen Haken aus Blut ----------
@@ -500,6 +503,6 @@ void gesendetHdMalen(uint32_t t) {
   int jx = VX + (TX - VX) * pos, jy = VY + (TY - VY) * pos - 8;
   hdJaeger(c, jx, jy, u < 6000 ? 0 : (u < 8500 ? 5 : 4), u, t);
   if (u >= 6000 && u < 6600) blutSpritzer(c, jx + 6, jy - 58, (u - 6000) / 600.0f, 8, 3, 1);
-  hdText(c, HD_TEXT, "Warte auf Antwort ...", -1, 214, R_ELFENBEIN);
-  hdText(c, HD_KLEIN, "kurz dr\x81" "cken = abbrechen", -1, 234, FB(153, 153, 153), 1);
+  hdZeile(c, "Warte auf Antwort ...", 200, R_ELFENBEIN);
+  knopfBild(c, "kurz: abbrechen", 26, 210, FB(102, 102, 102));
 }

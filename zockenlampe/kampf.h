@@ -569,8 +569,8 @@ void gesendetMalen(uint32_t t) {
     figurMalen(c, JAEGER, 14, x, y, s, true, zeichen, farben);
     figurMalen(c, BEINE_SCHRITT, 4, x, y + 14 * s, s, true, zeichen, farben);
   }
-  schrift(c, "Warte auf Antwort...", 200, 2, weiss, -1);
-  schrift(c, "kurz druecken = abbrechen", 224, 1, FB(204, 255, 204), -1);
+  zeile(c, "Warte auf Antwort...", 186, 2, weiss);
+  knopfBild(c, "kurz: abbrechen", 26, 210, FB(102, 102, 102));
 }
 
 // Laeuft in der Hauptschleife, solange auf Antwort gewartet wird

@@ -56,6 +56,7 @@ sodass die Last gleichmaessig bleibt. Ganz weg bekommt man den Rest mit einem Ko
 | `{"wlan_neu":{"ssid":"Name","pass":"Passwort"}}` | WLAN speichern (ab 1.6.0; bis 8 WLANs, die Lampe nimmt automatisch das staerkste bekannte) |
 | `{"wlan_weg":"Name"}` | Gespeichertes WLAN vergessen |
 | `{"wlan_wechseln":"Name"}` | Sofort zu diesem gespeicherten WLAN wechseln (klappt es nicht, zurueck zum alten) |
+| `{"wlan_test":true}` | Tut so, als waere das WLAN weg (ab 1.15.0). Die Lampe sucht nach 15 s, danach alle 30 s, ihre gespeicherten WLANs |
 | `{"video_start":{"groesse":n}}`, `{"video_ende":true}`, `{"video_weg":true}` | Eigenes Video als Hintergrund (ab 1.8.0, Hintergrund `video`). Die App schickt die Datei in 1-KB-Stuecken auf `lampeN/video` (4 Byte Position + Daten), die Lampe antwortet auf `lampeN/antwort`. Format siehe zockenlampe/video.h |
 | `{"wecker":[{"z":"07:30","t":62,"a":true}]}` | Wecker setzen (ab 1.9.0, bis 8). `t` = Wochentage als Bits (1 So, 2 Mo, 4 Di, 8 Mi, 16 Do, 32 Fr, 64 Sa; 0 = einmalig). 10 Min vorher Sonnenaufgang im Ring, dann Ton + Licht; Knopf kurz = aus, lang = 9 Min schlummern |
 | `{"wecker_jetzt":true}`, `{"wecker_stopp":true}` | Sofort wecken bzw. ausschalten, z. B. vom Handy-Wecker ueber einen Kurzbefehl, der per EMQX-REST-API auf `lampeN/cmd` sendet |
