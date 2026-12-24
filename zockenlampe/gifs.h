@@ -7,9 +7,10 @@
 // Eifoermiger Koerper mit Licht von links oben, v0 = Schatten, v1 = Licht
 void oval(GFXcanvas8& c, int cx, int cy, int rx, int ry, int nr, int v0, int v1) {
   if (rx < 1 || ry < 1) return;
+  float kx = 1.0f / rx, ky = 1.0f / ry;
   for (int y = -ry; y <= ry; y++)
     for (int x = -rx; x <= rx; x++) {
-      float nx = x * 1.0f / rx, ny = y * 1.0f / ry, q = 1.0f - nx * nx - ny * ny;
+      float nx = x * kx, ny = y * ky, q = 1.0f - nx * nx - ny * ny;
       if (q < 0) continue;
       float l = sqrtf(q) * 0.72f - nx * 0.45f - ny * 0.5f;
       px(c, cx + x, cy + y, rp(nr, v0 + int((v1 - v0) * l), cx + x, cy + y));
@@ -17,8 +18,9 @@ void oval(GFXcanvas8& c, int cx, int cy, int rx, int ry, int nr, int v0, int v1)
 }
 // Eine Zeile eines runden Koerpers (Rakete, Pokal, Tasse): hw = halbe Breite
 void rundZeile(GFXcanvas8& c, int cx, int y, int hw, int nr, int v0, int v1) {
+  float k = 1.0f / (hw + 1);
   for (int x = -hw; x <= hw; x++) {
-    float n = x * 1.0f / (hw + 1) + 0.35f, l = 1.0f - n * n * 0.62f;
+    float n = x * k + 0.35f, l = 1.0f - n * n * 0.62f;
     px(c, cx + x, y, rp(nr, v0 + int((v1 - v0) * l), cx + x, y));
   }
 }
@@ -43,8 +45,14 @@ void strahlen(GFXcanvas8& c, int cx, int cy, int nr, int v0, int v1, uint32_t t)
   for (int y = 0; y < 240; y += 2)
     for (int x = 0; x < 240; x += 2) {
       int dx = x - cx, dy = y - cy;
-      float w = sinf(atan2f(dy, dx) * 9.0f + dreh);
-      int fern = int((dx * dx + dy * dy) / 150), v = (w > 0 ? v1 : v0) - fern;
+      // Winkel nur genaehert (atan2f waere fuer jedes Bild zu langsam), gebraucht wird nur: heller oder dunkler Strahl
+      float ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, m = ax > ay ? ay / ax : ay > 0 ? ax / ay : 0.0f;
+      float a = m * (0.9724f - 0.1919f * m * m);
+      if (ay > ax) a = 1.5708f - a;
+      if (dx < 0) a = 3.1416f - a;
+      if (dy < 0) a = -a;
+      bool hell = int((a * 9.0f + dreh) * 0.31831f + 100.0f) & 1;
+      int fern = int((dx * dx + dy * dy) / 150), v = (hell ? v1 : v0) - fern;
       if (v < 6) v = 6;
       for (int j = 0; j < 2; j++) { b[(y + j) * 240 + x] = rp(nr, v, x, y + j); b[(y + j) * 240 + x + 1] = rp(nr, v, x + 1, y + j); }
     }

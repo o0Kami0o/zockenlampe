@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.14.0"
+#define FW_VERSION "1.14.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -676,7 +676,7 @@ void spielAnimation(const char* name, const String& von) {
     for (int i = 0; i < RING_LEDS; i++)  // Regenbogen im Ring
       ring.setPixelColor(i, ring.gamma32(ring.ColorHSV((t * 40 + i * 65536 / RING_LEDS) & 0xFFFF)));
     ring.show();
-    delay(15);
+    delay(2);
   }
   ringSetzen(ring.Color(160, 0, 255), true);
   logf("Animation %s gespielt, %u Bilder\n", name, (unsigned)bilder);

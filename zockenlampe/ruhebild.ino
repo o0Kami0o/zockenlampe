@@ -5,6 +5,7 @@
 // Farben: Index 0..215 = fester Farbwuerfel (6 Stufen je Grundfarbe), 216..247 = Verlauf des
 // Himmels, 248..255 = Sonderfarben der jeweiligen Szene.
 
+#pragma GCC optimize("O2")  // ab hier wird gemalt: Tempo ist wichtiger als Groesse
 uint16_t PAL[256];
 bool hdAktiv = false;  // HD-Bild mit eigener Palette aktiv (siehe hd.h)
 int hdBildNr = -1;
@@ -61,7 +62,7 @@ uint8_t* bildspeicher = nullptr;
 void bildspeicherHolen() {
   if (bildspeicher) return;
   bildspeicher = (uint8_t*)malloc(240 * 240);
-  if (!bildspeicher) { Serial.println("Kein Bildspeicher!"); return; }
+  if (!bildspeicher) return;
   leinwand = new Leinwand8(bildspeicher, 240, 240);
   leinwand->cp437(true);
   paletteGrund();
@@ -85,7 +86,11 @@ void pixelSchieben(const uint8_t* b, int w, int h) {
   tft.endWrite();
 }
 
-bool leinwandHolen() { return leinwand != nullptr; }
+// Fehlte nach einer verschluesselten Verbindung kurz der Platz, bei jedem Bild neu versuchen
+bool leinwandHolen() {
+  bildspeicherHolen();
+  return leinwand != nullptr;
+}
 
 void leinwandZeigen() { pixelSchieben(bildspeicher, 240, 240); }
 
@@ -436,7 +441,11 @@ void ruheAnimieren() {
   letztesBild = t;
   if (!leinwandHolen()) {
     static uint32_t einfach = 0;
-    if (t - einfach > 30000) { einfach = t; ruheEinfach(); bildspeicherHolen(); }  // beim naechsten Mal evtl. wieder Platz
+    if (t - einfach > 30000) {
+      einfach = t;
+      ruheEinfach();
+      logf("Kein Bildspeicher, groesster Block %u\n", (unsigned)ESP.getMaxAllocHeap());
+    }
     return;
   }
   fuellStart();   // waehrend des Malens Fuelldaten schicken, damit die Last gleichmaessig bleibt
