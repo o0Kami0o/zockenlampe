@@ -14,7 +14,7 @@ Stand: Dezember 2026. Noch nicht gebaut, nur geprüft.
    - Für Kinderkonten gibt es die Funktion nicht.
 2. **Ein eigener kleiner Discord-Server** (gratis) mit Kim, dir und dem Bot. Ein Bot sieht die Aktivität nur von Leuten, die mit ihm auf einem Server sind.
 3. **Der Bot braucht die Berechtigung „Presence Intent“.** Bei Bots auf weniger als 100 Servern ist das ein einfacher Schalter, ohne Prüfung durch Discord.
-4. **Die Lampe hält eine dauerhafte Verbindung zum Discord-Gateway.** Sie meldet sich mit dem Bot-Token an und bekommt eine Meldung, sobald sich Kims Aktivität ändert. Daraus macht sie z. B. „Kim zockt gerade: EA FC“.
+4. **Die Lampe fragt alle 5 Minuten kurz beim Discord-Gateway nach** (seit 1.12.0, vorher Dauerverbindung, für die der Speicher nicht reichte). Sie meldet sich mit dem Bot-Token an, liest Kims Aktivität und trennt wieder. Daraus macht sie z. B. „Kim zockt gerade: EA FC“.
 
 ## Was dagegen spricht
 

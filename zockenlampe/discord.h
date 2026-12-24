@@ -1,5 +1,7 @@
-// Discord-Bot: Die Lampe meldet sich selbst beim Discord-Gateway an und sieht, was der andere
+// Discord-Bot: Die Lampe fragt alle 5 Minuten kurz beim Discord-Gateway nach, was der andere
 // gerade spielt (z. B. ueber die PlayStation-Verknuepfung in Discord). Anleitung: DISCORD-BOT.md
+// Keine Dauerverbindung: neben MQTT und dem Bildspeicher (57 KB) reicht der Platz nicht fuer eine zweite
+// verschluesselte Verbindung. Das Display zeigt waehrend der Abfrage (wenige Sekunden) das letzte Bild weiter.
 //
 // Laeuft nur, wenn dc_token (Bot-Token) und dc_user (Discord-ID des anderen) eingestellt sind.
 // Eigener kleiner WebSocket-Client: Jede Discord-Meldung wird schon beim Lesen gefiltert
@@ -10,9 +12,10 @@
 #include <mbedtls/base64.h>
 
 WiFiClientSecure* dcNetz = nullptr;
-uint32_t dcHerzMs = 0, dcLetztesHerz = 0, dcNaechsterVersuch = 0, dcWartezeit = 30000;
-int32_t dcSeq = -1;
-bool dcAck = true, dcAngemeldet = false, dcGesperrt = false, dcPausiert = false;
+const uint32_t DC_TAKT = 5UL * 60 * 1000;
+uint32_t dcNaechsterVersuch = 0, dcWartezeit = 30000;
+int dcOffen = 0;  // so viele Server haben noch nicht geantwortet
+bool dcFertig = false, dcGesperrt = false;
 
 bool dcAn() { return cfg.dcToken.length() > 20 && cfg.dcUser.length() > 5 && !dcGesperrt; }
 
@@ -20,8 +23,6 @@ bool dcAn() { return cfg.dcToken.length() > 20 && cfg.dcUser.length() > 5 && !dc
 void dcTrennen(const char* grund) {
   if (dcNetz) { dcNetz->stop(); delete dcNetz; dcNetz = nullptr; }
   if (grund) logf("Discord getrennt: %s\n", grund);
-  dcAngemeldet = false;
-  dcHerzMs = 0;
   dcNaechsterVersuch = millis() + dcWartezeit;
   dcWartezeit = min<uint32_t>(dcWartezeit * 2, 30UL * 60 * 1000);
 }
@@ -81,12 +82,6 @@ bool dcSenden(const uint8_t* daten, size_t n, uint8_t art = 0x1) {
 }
 bool dcSenden(const String& s) { return dcSenden((const uint8_t*)s.c_str(), s.length()); }
 
-void dcHerz() {
-  dcAck = false;
-  dcLetztesHerz = millis();
-  dcSenden(dcSeq < 0 ? String("{\"op\":1,\"d\":null}") : "{\"op\":1,\"d\":" + String(dcSeq) + "}");
-}
-
 void dcAnmelden() {
   JsonDocument j;
   j["op"] = 2;
@@ -112,28 +107,23 @@ void dcPresence(JsonVariant p) {
   if (spiel == partnerSpiel) return;
   logf("Discord: %s spielt %s\n", cfg.partner.c_str(), spiel.length() ? spiel.c_str() : "nichts mehr");
   partnerSpiel = spiel;
-  statusSenden();
-  if (modus == RUHE) bildRuhe();
 }
 
 void dcEreignis(const char* t, JsonVariant d) {
   if (!strcmp(t, "READY")) {
-    dcAngemeldet = true;
-    dcWartezeit = 30000;
     JsonArray server = d["guilds"].as<JsonArray>();
     dcZustand = server.size() ? "verbunden" : "Bot ist auf keinem Server";
-    logf("Discord verbunden, %d Server\n", server.size());
-    // Aktuellen Stand des anderen abfragen (danach kommen Aenderungen von selbst)
+    dcOffen = server.size();
+    dcFertig = !dcOffen;
+    // Aktuellen Stand des anderen abfragen
     for (JsonVariant g : server) {
       dcSenden(String("{\"op\":8,\"d\":{\"guild_id\":\"") + (g["id"] | "") + "\",\"user_ids\":[\"" + cfg.dcUser + "\"],\"presences\":true}}");
     }
-    statusSenden();
-  } else if (!strcmp(t, "PRESENCE_UPDATE")) {
-    if (cfg.dcUser == (d["user"]["id"] | "")) dcPresence(d);
   } else if (!strcmp(t, "GUILD_MEMBERS_CHUNK")) {
     for (JsonVariant p : d["presences"].as<JsonArray>()) {
-      if (cfg.dcUser == (p["user"]["id"] | "")) dcPresence(p);
+      if (cfg.dcUser == (p["user"]["id"] | "")) { dcPresence(p); dcFertig = true; }
     }
+    if (--dcOffen <= 0 && !dcFertig) { dcPresence(JsonVariant()); dcFertig = true; }  // nirgends online
   }
 }
 
@@ -141,15 +131,9 @@ void dcTextVerarbeiten(DcLeser& r) {
   static JsonDocument filter;
   if (filter.isNull()) {
     filter["op"] = true;
-    filter["s"] = true;
     filter["t"] = true;
     JsonObject d = filter["d"].to<JsonObject>();
-    d["heartbeat_interval"] = true;
     d["guilds"][0]["id"] = true;
-    d["user"]["id"] = true;
-    d["status"] = true;
-    d["activities"][0]["name"] = true;
-    d["activities"][0]["type"] = true;
     d["presences"][0]["user"]["id"] = true;
     d["presences"][0]["status"] = true;
     d["presences"][0]["activities"][0]["name"] = true;
@@ -158,22 +142,12 @@ void dcTextVerarbeiten(DcLeser& r) {
   JsonDocument d;
   DeserializationError e = deserializeJson(d, r, DeserializationOption::Filter(filter));
   if (e) { logf("Discord: Lesefehler %s\n", e.c_str()); return; }
-  if (d["s"].is<int>()) dcSeq = d["s"];
   switch (d["op"] | -1) {
-    case 10:  // Hello: Takt fuer den Herzschlag, dann anmelden
-      dcHerzMs = d["d"]["heartbeat_interval"] | 41250;
-      dcLetztesHerz = millis() - dcHerzMs + esp_random() % dcHerzMs;  // erster Schlag zufaellig versetzt
-      dcAck = true;
-      dcAnmelden();
-      break;
-    case 11: dcAck = true; break;  // Herzschlag bestaetigt
-    case 1: dcHerz(); break;       // Discord will sofort einen Herzschlag
+    case 10: dcAnmelden(); break;  // Hello. Herzschlag unnoetig, die Abfrage ist vorher fertig
     case 7:                        // bitte neu verbinden
-      dcWartezeit = 2000;
       dcTrennen("Discord will Neuverbindung");
       break;
     case 9:  // Sitzung ungueltig
-      dcWartezeit = 5000;
       dcTrennen("Sitzung ungueltig");
       break;
     case 0: dcEreignis(d["t"] | "", d["d"]); break;
@@ -186,7 +160,6 @@ void dcGeschlossen(int code) {
   else if (code == 4013 || code == 4014) { dcZustand = "Presence Intent fehlt"; dcGesperrt = true; }
   else dcZustand = "getrennt (" + String(code) + ")";
   dcTrennen(nullptr);
-  statusSenden();
 }
 
 void dcNachrichtLesen() {
@@ -238,6 +211,9 @@ bool dcVerbinden() {
   dcZustand = "verbinde";
   if (!dcNetz->connect("gateway.discord.gg", 443)) {
     dcZustand = "Gateway nicht erreichbar";
+    char e[80] = "";
+    dcNetz->lastError(e, sizeof(e));
+    logf("Discord: %s (groesster freier Block %u)\n", e, ESP.getMaxAllocHeap());
     dcTrennen("keine Verbindung zum Gateway");
     return false;
   }
@@ -258,51 +234,40 @@ bool dcVerbinden() {
     return false;
   }
   while (dcZeile().length()) {}  // restliche Kopfzeilen
-  dcSeq = -1;
-  dcAck = true;
-  logf("Discord-Gateway offen\n");
+  dcFertig = false;
+  dcOffen = 0;
   return true;
 }
 
 // ---------- Aufrufe von aussen ----------
 void dcSchleife() {
-  if (!dcAn() || dcPausiert || WiFi.status() != WL_CONNECTED) {
-    if (dcNetz && !dcAn()) dcTrennen(nullptr);
+  if (!dcAn() || WiFi.status() != WL_CONNECTED) {
     if (!cfg.dcToken.length() || !cfg.dcUser.length()) { dcZustand = "aus"; partnerSpiel = ""; }
     return;
   }
-  if (!dcNetz) {
-    if ((int32_t)(millis() - dcNaechsterVersuch) < 0) return;
-    if (ESP.getMaxAllocHeap() < 30000) {  // erst MQTT und Updates, dann Discord
-      dcZustand = "zu wenig Speicher";
-      dcNaechsterVersuch = millis() + 60000;
-      return;
+  // nur in Ruhe und nicht, waehrend jemand den Knopf drueckt
+  if (modus != RUHE || digitalRead(PIN_BTN) == LOW || (int32_t)(millis() - dcNaechsterVersuch) < 0) return;
+  String vorher = dcZustand + partnerSpiel;
+  bildspeicherFrei();
+  uint32_t t0 = millis();
+  if (dcVerbinden()) {
+    while (dcNetz && !dcFertig && millis() - t0 < 12000) {
+      esp_task_wdt_reset();
+      if (dcNetz->available() > 0) dcNachrichtLesen();
+      else if (!dcNetz->connected()) dcTrennen("Verbindung weg");
+      else delay(5);
     }
-    dcVerbinden();
-    return;
+    if (dcFertig) {
+      dcTrennen(nullptr);
+      dcWartezeit = 30000;
+      dcNaechsterVersuch = millis() + DC_TAKT;
+    } else if (dcNetz) dcTrennen("keine Antwort");
   }
-  if (!dcNetz->connected()) {
-    dcZustand = "getrennt";
-    dcTrennen("Verbindung weg");
-    return;
-  }
-  for (int i = 0; i < 5 && dcNetz && dcNetz->available() > 0; i++) dcNachrichtLesen();
-  if (dcNetz && dcHerzMs && millis() - dcLetztesHerz >= dcHerzMs) {
-    if (!dcAck) { dcTrennen("kein Echo auf den Herzschlag"); return; }
-    dcHerz();
-  }
+  bildspeicherHolen();
+  logf("Discord: %s, %lu ms\n", dcZustand.c_str(), millis() - t0);
+  if (vorher != dcZustand + partnerSpiel) statusSenden();
 }
 
-// Fuer Updates und Benachrichtigungen kurz Platz machen (jede verschluesselte Verbindung braucht ~40 KB)
-void dcPause() {
-  if (dcNetz) dcTrennen(nullptr);
-  dcPausiert = true;
-}
-void dcWeiter() {
-  dcPausiert = false;
-  dcWartezeit = 30000;
-  dcNaechsterVersuch = millis() + 2000;
-}
 // Nach neuen Einstellungen: sofort neu anmelden
 void dcNeustart() {
   if (dcNetz) dcTrennen(nullptr);

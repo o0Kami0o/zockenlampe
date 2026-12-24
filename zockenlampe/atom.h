@@ -46,46 +46,63 @@ void szeneAtom(GFXcanvas8& c, uint32_t t) {
   if (s >= 19000) wachs = 1 - (s - 19000) / 1000.0f;
   float puls = (sinf(t / 300.0f) + 1) / 2;
 
+  feinePalette();
+  rampe(R0, 0, 2, 1, 4, 74, 16, 150, 255, 96);        // gruener Schein
+  rampe(R1, 70, 44, 0, 226, 160, 6, 255, 240, 128);   // gelbes Blech
+  rampe(R2, 20, 9, 4, 92, 44, 14, 176, 108, 34);      // Rost
+  rampe(R3, 2, 2, 3, 24, 25, 27, 104, 106, 104);      // schwarzer Lack
   uint8_t schwarz = FB(0, 0, 0);
-  uint8_t gelb = extra(0, 250, 196, 10);
-  uint8_t gelbDunkel = extra(1, 150, 112, 0);
-  uint8_t gruen = extra(2, 30, 150 + 60 * glut * puls, 20);
-  uint8_t hellgruen = extra(3, 170, 255, 120);
-  uint8_t kern = extra(4, 20 * glut, 40 + 215 * glut * (0.6f + 0.4f * puls), 10 * glut);
-  uint8_t dunst1 = extra(5, 0, 18 + 40 * glut, 4);
-  uint8_t dunst2 = extra(6, 0, 30 + 80 * glut * (0.7f + 0.3f * puls), 8);
+  uint8_t gruen = extra(0, 30, 150 + int(60 * glut * puls), 20);
+  uint8_t hellgruen = extra(1, 190, 255, 140);
 
-  // Hintergrund: dunkel mit gruenem Dunst um das Zeichen
-  c.fillScreen(schwarz);
-  c.fillCircle(ATOM_CX, ATOM_CY, ATOM_R + 22, dunst1);
-  c.fillCircle(ATOM_CX, ATOM_CY, ATOM_R + 10, dunst2);
-
-  // Warnstreifen links und rechts, laufen langsam nach unten
-  int lauf = (t / 60) % 16;
+  // Hintergrund: gruener Schein rund um das Schild, pulsiert mit der Glut, dazu ziehender Dunst
+  uint8_t* b = c.getBuffer();
+  int zieh = int(t / 50) % 8192;
+  float staerke = 70 + 150 * glut * (0.7f + 0.3f * puls);
+  const int RA = ATOM_R + 5;
   for (int y = 0; y < 240; y++)
-    for (int x = 0; x < 10; x++) {
-      bool g = ((x + y - lauf + 64) / 8) % 2;
-      c.drawPixel(x, y, g ? gelb : schwarz);
-      c.drawPixel(239 - x, y, g ? gelb : schwarz);
+    for (int x = 0; x < 240; x++) {
+      int dx = x - ATOM_CX, dy = y - ATOM_CY, d2 = dx * dx + dy * dy;
+      uint8_t f;
+      if (d2 >= RA * RA) {
+        float q = 1.0f - (d2 - RA * RA) / 13000.0f;
+        f = rp(R0, 6 + (q > 0 ? int(q * q * staerke * (120 + rau(x * 2 + zieh, y * 2 + zieh)) / 255) : 0), x, y);
+      } else if (d2 >= ATOM_R * ATOM_R) {
+        f = rp(R3, 120 - dx - dy, x, y);                 // Metallrand, Licht von links oben
+      } else {
+        int kratzer = rau(x * 9 + y * 2, y * 5 + 40);
+        int rost = rau(x * 2 + 60, y * 2 + 90) + int(rau(x * 7, y * 7) / 3) + int(d2 / 90) - 262;
+        int licht = 150 - int((dx + dy) * 5 / 8) + int(kratzer / 10);
+        float r = sqrtf(d2) * 0.866f;
+        bool blatt = d2 < ATOM_BLATT * ATOM_BLATT && d2 > 23 * 23 &&
+                     (-dy > r || 0.866f * dx + 0.5f * dy > r || -0.866f * dx + 0.5f * dy > r);
+        if (d2 < 15 * 15) blatt = true;
+        if (d2 > 85 * 85 && d2 < 88 * 88) blatt = true;  // feiner Zierring
+        if (blatt) f = kratzer > 226 ? rp(R2, 150, x, y) : rp(R3, int(licht * 5 / 9), x, y);
+        else f = rost > 0 ? rp(R2, 215 - rost * 2, x, y) : rp(R1, licht, x, y);
+      }
+      b[y * 240 + x] = f;
     }
-
-  // Schild: schwarzer Rand, gelbe Scheibe
-  c.fillCircle(ATOM_CX, ATOM_CY, ATOM_R + 4, schwarz);
-  c.fillCircle(ATOM_CX, ATOM_CY, ATOM_R, gelb);
-  c.drawCircle(ATOM_CX, ATOM_CY, ATOM_R - 1, gelbDunkel);
-
-  // Drei Blaetter (je 60 Grad), oben, links unten, rechts unten
-  for (int b = 0; b < 3; b++) {
-    float mitte = -PI / 2 + b * 2 * PI / 3;
-    for (int k = 0; k < 8; k++) {
-      float a1 = mitte - PI / 6 + k * (PI / 3) / 8, a2 = a1 + (PI / 3) / 8;
-      c.fillTriangle(ATOM_CX, ATOM_CY, ATOM_CX + cosf(a1) * ATOM_BLATT, ATOM_CY + sinf(a1) * ATOM_BLATT,
-                     ATOM_CX + cosf(a2) * ATOM_BLATT, ATOM_CY + sinf(a2) * ATOM_BLATT, schwarz);
-    }
+  for (int i = 0; i < 4; i++) {  // Schrauben
+    int x = ATOM_CX + (i % 2 ? 1 : -1) * 48, y = ATOM_CY + (i < 2 ? -66 : 66);
+    kugel(c, x, y, 4, R3, 0);
+    c.drawLine(x - 2, y + 2, x + 2, y - 2, schwarz);
   }
-  c.fillCircle(ATOM_CX, ATOM_CY, ATOM_BLATT * 0.3f, gelb);   // gelber Ring um die Mitte
-  c.fillCircle(ATOM_CX, ATOM_CY, ATOM_BLATT * 0.2f, glut > 0.05f ? kern : schwarz);  // Kern, glueht gruen
-  if (glut > 0.6f) c.drawCircle(ATOM_CX, ATOM_CY, ATOM_BLATT * 0.2f + 1 + puls * 2, gruen);
+  // Warnstreifen links und rechts, laufen langsam nach unten
+  int lauf = int(t / 60) % 16;
+  for (int y = 0; y < 240; y++)
+    for (int x = 0; x < 9; x++) {
+      int v = 200 - x * 12;
+      b[y * 240 + x] = ((x + y - lauf + 64) & 15) < 8 ? rp(R1, v, x, y) : rp(R3, 40, x, y);
+      b[y * 240 + 239 - x] = ((x + y - lauf + 64) & 15) < 8 ? rp(R1, v, x, y) : rp(R3, 40, x, y);
+    }
+  // Kern glueht gruen
+  if (glut > 0.05f)
+    for (int y = -14; y <= 14; y++)
+      for (int x = -14; x <= 14; x++) {
+        int d2 = x * x + y * y;
+        if (d2 < 200) px(c, ATOM_CX + x, ATOM_CY + y, rp(R0, int((255 - d2) * glut * (0.75f + 0.25f * puls)), x + 16, y + 16));
+      }
 
   // Risse
   if (wachs > 0) for (int i = 0; i < 5; i++) atomRiss(c, i, wachs, glut, schwarz, gruen, hellgruen);

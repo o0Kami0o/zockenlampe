@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.11.1"
+#define FW_VERSION "1.12.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -41,6 +41,7 @@ extern Adafruit_GFX* animLeinwand;
 void animZeigen();
 void bildspeicherHolen();
 void bildspeicherFrei();
+extern uint32_t bildMs;
 
 // Vor allen Funktionen, damit die automatisch erzeugten Deklarationen den Typ kennen
 enum Modus { RUHE, ANFRAGE, WARTEN, ANZEIGE, WECKER, NEWS };
@@ -258,7 +259,7 @@ String partnerStatus;             // "mein_status" des anderen
 String partnerSpiel;              // was der andere laut Discord gerade spielt ("" = nichts), siehe discord.h
 String partnerDcStatus;           // Discord-Status des anderen: online, idle, dnd, offline
 String dcZustand = "aus";         // Discord-Bot: aus, verbinde, verbunden, Token falsch, ...
-void dcSchleife(); void dcPause(); void dcWeiter(); void dcNeustart();
+void dcSchleife(); void dcNeustart();
 uint32_t partnerZuletzt = 0;      // wann der andere zuletzt online war (Unix-Zeit)
 uint32_t termin = 0;              // zugesagter Zock-Termin (Unix-Zeit), 0 = keiner
 String offenerTermin;             // Uhrzeit einer Termin-Anfrage, die gerade angezeigt wird
@@ -562,6 +563,8 @@ void statusSenden() {
   JsonArray wl = d["wlans"].to<JsonArray>();
   for (int i = 0; i < wlanAnzahl; i++) wl.add(wlans[i].ssid);
   d["dc"] = dcZustand;
+  d["bild_ms"] = bildMs;  // laengste Malzeit des Hintergrunds seit dem letzten Status
+  bildMs = 0;
   if (partnerSpiel.length()) d["partner_spiel"] = partnerSpiel;
   if (partnerDcStatus.length()) d["partner_dc"] = partnerDcStatus;
   JsonObject w = d["woche"].to<JsonObject>();
@@ -610,10 +613,9 @@ String urlKodieren(const String& s) {
   return o;
 }
 
-// Eine verschluesselte Verbindung braucht ~45 KB am Stueck. Dafuer den Discord-Bot trennen und den
-// Bildspeicher (57 KB) freigeben, danach beides zurueckholen.
-void platzSchaffen() { dcPause(); bildspeicherFrei(); }
-void platzZurueck() { bildspeicherHolen(); dcWeiter(); }
+// Eine verschluesselte Verbindung braucht ~45 KB am Stueck. Dafuer den Bildspeicher (57 KB) freigeben.
+void platzSchaffen() { bildspeicherFrei(); }
+void platzZurueck() { bildspeicherHolen(); }
 
 // Schickt einen Text an Discord (Webhook) und/oder WhatsApp (CallMeBot), falls eingerichtet.
 void benachrichtigen(const String& text) {
@@ -1278,14 +1280,14 @@ void wlanEinrichten(bool erzwingen) {
   snprintf(nr, sizeof(nr), "%d", cfg.nr);
   snprintf(port, sizeof(port), "%d", cfg.port);
   WiFiManagerParameter pKopf("<hr><h3>Bockborne</h3>");
-  WiFiManagerParameter pNr("nr", "Lampen-Nr. (1 = du, 2 = dein Freund)", nr, 3);
+  WiFiManagerParameter pNr("nr", "Lampen-Nr. (steht schon richtig, nicht aendern)", nr, 3);
   WiFiManagerParameter pName("name", "Dein Name", cfg.name.c_str(), 24);
   WiFiManagerParameter pPartner("partner", "Name des anderen", cfg.partner.c_str(), 24);
-  WiFiManagerParameter pPass("pass", "Server-Passwort", cfg.pass.c_str(), 64, "type='password'");
+  WiFiManagerParameter pPass("pass", "Server-Passwort (leer lassen = bleibt)", "", 64, "type='password'");
   WiFiManagerParameter pServer("<hr><h3>Server (nur aendern, wenn du weisst was du tust)</h3>");
   WiFiManagerParameter pHost("host", "MQTT-Server", cfg.host.c_str(), 80);
   WiFiManagerParameter pPort("port", "Port", port, 6);
-  for (auto* p : {&pKopf, &pNr, &pName, &pPartner, &pPass, &pServer, &pHost, &pPort}) wm.addParameter(p);
+  for (auto* p : {&pKopf, &pName, &pPartner, &pServer, &pNr, &pPass, &pHost, &pPort}) wm.addParameter(p);
 
   wm.setSaveParamsCallback([&]() {
     int n = atoi(pNr.getValue());
