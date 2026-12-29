@@ -50,6 +50,7 @@ const UHREN = [
   ["gross", "Große Uhr"],
   ["klein", "Kleine Uhr"],
   ["analog", "Zeigeruhr"],
+  ["riesig", "Sehr groß"],
 ];
 // Schrift der grossen Uhr (ab Firmware 1.9.0)
 const UHR_SCHRIFTEN = [

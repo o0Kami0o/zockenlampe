@@ -72,8 +72,8 @@ void uhrBild(GFXcanvas8& c, int cx, int cy, int zeit, uint32_t t) {
   c.fillCircle(cx + w, cy, 4, FB(255, 0, 0));
 }
 
-// art: 0 = Bock?, 1 = Zocken um, 2 = dabei, 3 = heute nicht, 4 = Text, 5 = Feuerwerk
-void nachrichtMalen(GFXcanvas8& c, int art, const String& titel, const String& kopf, const String& k1, const String& k2, int zeit, uint32_t t) {
+// Nur das Bild. art: 0 = Bock?, 1 = Zocken um, 2 = dabei, 3 = heute nicht, 4 = Text, 5 = Feuerwerk, 6 = Text mit grosser Blase
+void nachrichtBild(GFXcanvas8& c, int art, int zeit, uint32_t t) {
   if (art == 0) {
     feinePalette();
     rampe(R0, 2, 14, 12, 8, 78, 50, 110, 255, 160);
@@ -107,11 +107,19 @@ void nachrichtMalen(GFXcanvas8& c, int art, const String& titel, const String& k
       uint32_t h = hashZahl(i * 47 + 6);
       c.drawCircle(h % 240, 250 - int((h >> 8) % 260 + t / (16 + i % 9)) % 260, 3 + i % 6, R0 + 26);
     }
-    platte(c, 4, 30, 232, 160, R0 + 29, 16);  // Sprechblase
+    if (art == 6) {  // Sprechblase
+      platte(c, 2, 2, 236, 236, R0 + 29, 16);
+      platte(c, 5, 5, 230, 230, FB(0, 0, 0), 16);
+      return;
+    }
+    platte(c, 4, 30, 232, 160, R0 + 29, 16);
     c.fillTriangle(34, 186, 62, 186, 30, 203, R0 + 29);
     platte(c, 7, 33, 226, 154, FB(0, 0, 0), 16);
     c.fillTriangle(38, 184, 58, 184, 34, 198, FB(0, 0, 0));
   }
+}
+void nachrichtMalen(GFXcanvas8& c, int art, const String& titel, const String& kopf, const String& k1, const String& k2, int zeit, uint32_t t) {
+  nachrichtBild(c, art, zeit, t);
   if (kopf.length()) zeile(c, kopf.substring(0, 19), 6, 2, FB(255, 255, 85));
   if (art == 4) textFuellen(c, titel, 38, 182, 216, true, FB(255, 255, 255));
   else textFuellen(c, titel, 118, 198, 240, false, FB(255, 255, 255));

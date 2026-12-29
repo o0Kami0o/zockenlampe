@@ -57,6 +57,12 @@ const schrift = (c, s, y, g, f, x) => { if (!GLCD) return; if (x < 0) x = Math.m
   const druck = (ox, oy, fa) => { for (let n = 0; n < s.length; n++) for (let k = 0; k < 5; k++) for (let z = 0; z < 8; z++) if ((GLCD[s.charCodeAt(n) * 5 + k] >> z) & 1) c.fillRect(ox + (n * 6 + k) * g, oy + z * g, g, g, fa); };
   for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (i || j) druck(x + i * rand, y + j * rand, FB(0,0,0));
   if (g > 3) druck(x + g - 1, y + g - 1, FB(0,0,0)); druck(x, y, f); };
+const abs = Math.abs;
+// Grosse glatte Schrift aus schrift_gross.h, Kanten gemischt wie in hd.h
+const GLATT = ["GROSS_M", "GROSS_L"].map((n) => ({ bits: SCHRIFT.split(n + "_BITS[] PROGMEM = {")[1].split("}")[0].match(/\\d+/g).map(Number), g: SCHRIFT.split(n + "_G[] PROGMEM = {")[1].split("};")[0].trim().split("\\n").map((l) => l.match(/-?\\d+/g).map(Number)) }));
+const glyph = (gr, z) => GLATT[gr].g["äöüÄÖÜß".includes(z) ? 95 + "äöüÄÖÜß".indexOf(z) : z.charCodeAt(0) - 32];
+const glattBreite = (gr, s) => [...s].reduce((a, z) => a + glyph(gr, z)[5], 0);
+const glatt = (c, gr, s, x, basis, f) => { for (let d = 0; d < 2; d++) { let cx = x; for (const z of s) { const [off, w, h, dx, dy, adv] = glyph(gr, z); for (let n = 0; n < w * h; n++) { const a = (GLATT[gr].bits[off + (n >> 2)] >> (6 - 2 * (n & 3))) & 3, X = cx + dx + n % w, Y = basis + dy + int(n / w); if (!d) { if (a > 1) c.fillRect(X - 2, Y - 2, 5, 5, FB(0,0,0)); } else if (a && X >= 0 && X < 240 && Y >= 0 && Y < 240) { const u = PAL[c.b[Y * 240 + X]], v = PAL[f]; c.drawPixel(X, Y, a == 3 ? f : FB(...[0, 1, 2].map((k) => (u[k] * (3 - a) + v[k] * a) / 3))); } } cx += adv; } } };
 let feinAktiv = false, jetztMs = 0; const millis = () => jetztMs;
 const FB = (r,g,b) => 16*int((r+42)/85) + 4*int((g+42)/85) + int((b+42)/85);
 const extra = (n,r,g,b) => { PAL[248+n] = RGB(r,g,b); return 248+n; };
@@ -67,10 +73,10 @@ const sterneStreuen = (c,anzahl,yMax,t) => { for (let i=0;i<anzahl;i++) { const 
   const f = s>0.6?FB(255,255,255):s>-0.2?FB(153,153,204):FB(102,102,153), g=(i%6==0&&s>0.6)?2:1; c.fillRect(x,y,g,g,f); } };
 `;
 const quelle = uebersetzen(readFileSync(new URL("szenen.h", ORDNER), "utf8")) + uebersetzen(readFileSync(new URL("atom.h", ORDNER), "utf8")) + uebersetzen(readFileSync(new URL("gifs.h", ORDNER), "utf8"))
-  + uebersetzen(readFileSync(new URL("nachrichten.h", ORDNER), "utf8")).replace(/\.length\(\)/g, ".length");
+  + uebersetzen(readFileSync(new URL("nachrichten.h", ORDNER), "utf8") + readFileSync(new URL("gross.h", ORDNER), "utf8")).replace(/\.length\(\)/g, ".length").replace(/\bString (?=\w+ =)/g, "let ");
 const NAMEN = ["szeneSterne", "szeneStadt", "szeneSonne", "szeneAquarium", "szeneRegen", "szeneFeuer", "szeneDrachenburg", "szeneNeonbucht", "szeneAtom"];
-const szenen = new Function("PAL", "RGB", "int",
-  `${umgebung}${quelle}\nrauStart(); return { ${NAMEN.join(", ")}, gifMalen, nachrichtMalen, zeile, schriftArt: (z) => { GLCD = z; }, zeit: (t) => { jetztMs = t; } };`)(PAL, RGB, int);
+const szenen = new Function("PAL", "RGB", "int", "SCHRIFT",
+  `${umgebung}${quelle}\nrauStart(); return { ${NAMEN.join(", ")}, gifMalen, nachrichtMalen, nachrichtGross, grossRahmen, grossTitel, grossZeile, abdunkeln, schrift, zeile, schriftArt: (z) => { GLCD = z; }, zeit: (t) => { jetztMs = t; } };`)(PAL, RGB, int, readFileSync(new URL("schrift_gross.h", ORDNER), "utf8"));
 
 // Uhr 13:37 in der Pixelschrift, um die Lesbarkeit zu sehen
 const ZIFFER = { 1: ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."], 3: ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."], 7: ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."], ":": [".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."] };
@@ -114,6 +120,27 @@ if (aus === "--nachrichten") {  // bild.png glcdfont.c: alle Nachrichten und die
   }
   const sp = 6, B = sp * 240, H = Math.ceil(bilder.length / sp) * 240, roh = Buffer.alloc((B * 3 + 1) * H);
   bilder.forEach((b, n) => { for (let y = 0; y < 240; y++) b.copy(roh, (Math.floor(n / sp) * 240 + y) * (B * 3 + 1) + 1 + (n % sp) * 720, y * 720, y * 720 + 720); });
+  writeFileSync(zeiten[0], pngDatei(B, H, 2, roh));
+  process.exit();
+}
+if (aus === "--gross") {  // bild.png glcdfont.c: Anzeige "Sehr gross"
+  const text = readFileSync(zeiten[1], "utf8").replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, "");
+  szenen.schriftArt(text.slice(text.indexOf("{")).match(/0x[0-9A-Fa-f]{2}/g).map(Number));
+  const F = (r, g, b) => 16 * int((r + 42) / 85) + 4 * int((g + 42) / 85) + int((b + 42) / 85), t = 2300;
+  const G = F(102, 255, 102), GE = F(255, 255, 102), RO = F(255, 102, 102), W = F(255, 255, 255);
+  const R = (szene, name, an, ereignis, ef, unten, seite = 0) => (c) => { szenen[szene](c, t); szenen.grossRahmen(c, name, an, ereignis, ef, unten, seite); szenen.schrift(c, "20:48", 68, 7, F(255, 230, 102), -1); };
+  const lang = "Muss noch kurz einkaufen, danach können wir direkt mit dem nächsten Boss weitermachen. Bis gleich!";
+  const N = (art, s, frage = false, seite = 0) => (c) => szenen.nachrichtGross(c, art, s, frage, 1230, seite, t);
+  const A = (n, s) => (c) => { szenen.gifMalen(c, GIFS.indexOf(n), t); szenen.grossTitel(c, s); };
+  const Q = [R("szeneDrachenburg", "Kami", true, "", G, "Di 29. Dez"), R("szeneSterne", "Kami", true, "spielt", G, "Di 29. Dez"), R("szeneSterne", "Kami", true, "Elden Ring", G, "Di 29. Dez"), R("szeneSonne", "Kami", true, "um 21:30", GE, "8 Grad, Regen"), R("szeneStadt", "Kami", false, "", G, "8 Grad, Regen"), R("szeneAquarium", "Sir Galahad", true, "bin gleich da", GE, "Mi 30. Dez"),
+    R("szeneFeuer", "Kami", false, "kein Netz", RO, "Di 29. Dez"), R("szeneNeonbucht", "Kami", true, "zockt gerade", G, "Di 29. Dez"), N(0, "Bock?", true), N(1, "um 20:30?", true), N(2, "Bin dabei!"), N(2, "Bin dabei! 20:30"),
+    N(3, "Heute nicht"), N(4, "Bin gleich da!"), N(4, lang), N(4, lang, false, 2), N(0, "Zeit zum Zocken!"), N(5, "Elden Ring 2 ist da!"),
+    A("katze", "Tanzende Katze!"), A("weihnacht", "Frohe Weihnachten!"), A("gg", "GG!"), A("drache", "Drachenalarm!"),
+    (c) => { szenen.szeneSonne(c, 13000); szenen.abdunkeln(c, 74, -14); szenen.abdunkeln(c, 130, 240); szenen.grossZeile(c, "Aufstehen!", 40, 0, W); szenen.schrift(c, "07:00", 68, 7, F(255, 230, 102), -1); szenen.grossZeile(c, "kurz: aus", 178, 0, GE); szenen.grossZeile(c, "lang: 9 Min", 224, 0, W); }];
+  const bilder = Q.map((q) => { const c = new Leinwand(); szenen.zeit(t); q(c); return c.b.slice().reduce((o, v, i) => { o.set(PAL[v], i * 3); return o; }, Buffer.alloc(240 * 240 * 3)); });
+  const sp = 6, K = 248, B = sp * K, H = Math.ceil(bilder.length / sp) * K, roh = Buffer.alloc((B * 3 + 1) * H, 120);
+  for (let y = 0; y < H; y++) roh[y * (B * 3 + 1)] = 0;
+  bilder.forEach((b, n) => { for (let y = 0; y < 240; y++) b.copy(roh, (Math.floor(n / sp) * K + y) * (B * 3 + 1) + 1 + (n % sp) * K * 3, y * 720, y * 720 + 720); });
   writeFileSync(zeiten[0], pngDatei(B, H, 2, roh));
   process.exit();
 }

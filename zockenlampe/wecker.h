@@ -67,7 +67,9 @@ long weckerSekundenBis(const struct tm& t) {
   return best;
 }
 
+void grossWecker();  // in ruhebild.ino
 void weckerBild() {
+  if (grossModus()) { grossWecker(); return; }
   tft.fillScreen(0x2800);
   struct tm t;
   if (getLocalTime(&t, 0)) {

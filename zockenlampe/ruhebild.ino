@@ -139,6 +139,37 @@ void paletteModus(int nr) {
 #include "gifs.h"   // Animationen zum Verschicken
 #include "nachrichten.h"  // "Bock zu zocken?" und andere Nachrichten
 
+// ---------- Grosse glatte Schrift ----------
+#include "schrift_gross.h"
+const HdFont* GLATT[] = {&GROSS_M, &GROSS_L};
+int glattBreite(int gr, const String& s) { return hdBreite(*GLATT[gr], s.c_str()); }
+// Schrift mit weichen Kanten und 2 Pixel schwarzem Rand
+void glatt(GFXcanvas8& c, int gr, const String& s, int x, int basis, uint8_t farbe) {
+  const HdFont& f = *GLATT[gr];
+  uint8_t schwarz = FB(0, 0, 0), *b = c.getBuffer();
+  int cx = x;
+  for (const char* p = s.c_str(); *p; p++) {
+    int nr = glyphNr(f, *p);
+    if (nr < 0) continue;
+    const HdGlyph& g = f.g[nr];
+    const uint8_t* bits = f.bits + g.off;
+    int n = 0;
+    for (int y = basis + g.dy; y < basis + g.dy + g.h; y++)
+      for (int X = cx + g.dx; X < cx + g.dx + g.w; X++, n++)
+        if (((bits[n >> 2] >> (6 - 2 * (n & 3))) & 3) > 1 && X >= 2 && X < 238)
+          for (int j = max(0, y - 2); j <= min(239, y + 2); j++) memset(b + j * 240 + X - 2, schwarz, 5);
+    cx += g.adv;
+  }
+  hdText(c, f, s.c_str(), x, basis, farbe, 0);
+}
+#include "gross.h"  // Anzeige "Sehr gross"
+void grossGesendet(GFXcanvas8& c) {
+  abdunkeln(c, 84, -10);
+  abdunkeln(c, 164, 240);
+  grossZeile(c, "Gesendet!", 54, 1, FB(102, 255, 102));
+  grossZeile(c, "warte ...", 226, 0, FB(255, 255, 255));
+}
+
 void szeneMalen(GFXcanvas8& c, uint32_t t) {
   if (!hdJetzt()) paletteModus(-1);
   switch (szeneJetzt()) {
@@ -257,9 +288,65 @@ String fussZeile(uint32_t t, uint8_t& f) {
   return "Woche: " + String(wAnf + wBek) + "x Bock";
 }
 
+// ---------- Ruhebild "Sehr gross" ----------
+const char* wetterText();  // in extras.h
+void grosseUhr(GFXcanvas8& c, const struct tm& tt, bool zeit, uint32_t t) {
+  char uhr[6] = "--:--";
+  if (zeit) snprintf(uhr, sizeof(uhr), "%02d:%02d", tt.tm_hour, tt.tm_min);
+  uint8_t uf = szeneJetzt() == 13 ? FB(255, 255, 255) : FB(255, 230, 102);
+  bool blink = (t / 1000) % 2 && zeit;
+  if (uhrSchrift()) { hdUhr(c, *uhrSchrift(), uhr, blink, uf, 122); return; }
+  if (blink) uhr[2] = ' ';
+  schrift(c, uhr, 68, 7, uf, -1);
+}
+void grossRuhe(GFXcanvas8& c, uint32_t t) {
+  struct tm tt;
+  bool zeit = getLocalTime(&tt, 0);
+  char b[24] = "";
+  // Ereignis: immer nur das Wichtigste
+  String ereignis, spiel = toLcd(spielJetzt()), unten;
+  uint8_t ef = FB(102, 255, 102);
+  if (!mqtt.connected()) { ereignis = "kein Netz"; ef = FB(255, 102, 102); }
+  else if (spiel.length()) ereignis = (t / 3000) % 2 ? spiel : String("spielt");
+  else if (termin > 0) {
+    time_t tz = termin;
+    struct tm zt;
+    localtime_r(&tz, &zt);
+    snprintf(b, sizeof(b), "um %02d:%02d", zt.tm_hour, zt.tm_min);
+    ereignis = b;
+    ef = FB(255, 255, 102);
+  } else if (partnerOnline) { ereignis = statusText(partnerStatus); ef = statusFarbe(partnerStatus); }
+  if (zeit) {
+    snprintf(b, sizeof(b), "%s %d. %s", WOCHENTAG[tt.tm_wday], tt.tm_mday, MONAT[tt.tm_mon]);
+    unten = b;
+  }
+  if (wetterGueltig() && (t / 6000) % 2) {
+    unten = String(wTemp) + " Grad, " + wetterText();
+    if (glattBreite(0, unten) > 240) unten = String(wTemp) + " Grad";
+  }
+  grossRahmen(c, toLcd(cfg.partner), partnerOnline, ereignis, ef, unten, t / 6000);
+  grosseUhr(c, tt, zeit, t);
+}
+void grossWecker() {
+  if (!leinwandHolen()) return;
+  GFXcanvas8& c = *leinwand;
+  struct tm tt;
+  bool zeit = getLocalTime(&tt, 0);
+  paletteModus(-1);
+  szeneSonne(c, 13000);
+  abdunkeln(c, 74, -14);
+  abdunkeln(c, 130, 240);
+  grossZeile(c, "Aufstehen!", 40, 0, FB(255, 255, 255));
+  grosseUhr(c, tt, zeit, 0);
+  grossZeile(c, "kurz: aus", 178, 0, FB(255, 255, 102));
+  grossZeile(c, "lang: 9 Min", 224, 0, FB(255, 255, 255));
+  leinwandZeigen();
+}
+
 void ruheMalen(uint32_t t) {
   GFXcanvas8& c = *leinwand;
   szeneMalen(c, t);
+  if (grossModus()) { grossRuhe(c, t); return; }
 
   // Kopf: Name des anderen, Online-Punkt, Status oder "zuletzt"
   String n = toLcd(cfg.partner);
@@ -341,11 +428,17 @@ void ruheEinfach() {
 // ---------- Nachrichten (gemalt in nachrichten.h) ----------
 int nachrichtArt = -1, nZeit = -1;  // -1 = keine Nachricht zu sehen
 String nTitel, nKopf, nK1, nK2;
+uint32_t nSeit = 0;
 void nachrichtAnimieren() {
   if (nachrichtArt < 0 || !leinwandHolen()) return;
   fuellStart();
   paletteModus(-1);  // falls vorher ein HD-Bild zu sehen war
-  nachrichtMalen(*leinwand, nachrichtArt, nTitel, nKopf, nK1, nK2, nZeit, millis());
+  if (grossModus()) {  // kurze Worte, lange Texte laufen seitenweise durch
+    String s = nKopf == "Gesendet!" ? nKopf : nTitel;
+    bool frage = nK2.length();
+    if (frage) s = nachrichtArt == 0 ? String("Bock?") : nTitel.substring(7);  // "Zocken um 20:30?" ohne "Zocken "
+    nachrichtGross(*leinwand, nachrichtArt, s, frage, nZeit, (millis() - nSeit) / 5000, millis());
+  } else nachrichtMalen(*leinwand, nachrichtArt, nTitel, nKopf, nK1, nK2, nZeit, millis());
   fuellStopp();
   leinwandZeigen();
 }
@@ -353,6 +446,7 @@ void nachrichtZeigen(int art, const String& titel, const String& kopf, const cha
   if (!leinwandHolen()) { bildNachricht(0x780F, titel, kopf, k1); return; }  // zu wenig Speicher: nur Text
   nTitel = titel; nKopf = kopf; nK1 = k1; nK2 = k2; nZeit = zeit;
   nachrichtArt = art;
+  nSeit = millis();
   nachrichtAnimieren();
 }
 void nachrichtWeg() { nachrichtArt = -1; }
@@ -364,6 +458,7 @@ void gifZeigen(int nr, const String& von, uint32_t t) {
   fuellStart();
   gifMalen(c, nr, t);
   fuellStopp();
+  if (grossModus()) { grossTitel(c, toLcd(ANIMS[nr].titel)); leinwandZeigen(); return; }
   uint8_t* b = c.getBuffer();
   for (int y = 184; y < 240; y++)  // nach unten dunkler, damit die Schrift lesbar bleibt
     for (int x = 0; x < 240; x++)

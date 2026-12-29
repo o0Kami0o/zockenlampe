@@ -495,7 +495,7 @@ void gesendetMalen(uint32_t t) {
     uint32_t h = hashZahl(i * 37 + 5);
     if (sinf(t / 500.0f + i * 2) > 0.7f) c.fillRect(h % 240, 40 + (h >> 8) % 150, 2, 2, weiss);
   }
-  schrift(c, "Gesendet!", 12, 3, weiss, -1);
+  if (!grossModus()) schrift(c, "Gesendet!", 12, 3, weiss, -1);
   // Haken mit Schatten
   for (int d = -7; d <= 7; d++) {
     c.drawLine(HA_X + 3, HA_Y + d + 3, HV_X + 3, HV_Y + d + 3, dunkel);
@@ -569,6 +569,7 @@ void gesendetMalen(uint32_t t) {
     figurMalen(c, JAEGER, 14, x, y, s, true, zeichen, farben);
     figurMalen(c, BEINE_SCHRITT, 4, x, y + 14 * s, s, true, zeichen, farben);
   }
+  if (grossModus()) { grossGesendet(c); return; }
   zeile(c, "Warte auf Antwort...", 186, 2, weiss);
   knopfBild(c, "kurz: abbrechen", 26, 210, FB(102, 102, 102));
 }

@@ -121,8 +121,11 @@ void serieFeiern() {
     paletteModus(-1);
     szeneFeuer(*leinwand, t);
     schrift(*leinwand, String(w), 40, 9, FB(255, 230, 102), -1);
-    schrift(*leinwand, w == 1 ? "Woche" : "Wochen", 122, 3, FB(255, 255, 255), -1);
-    schrift(*leinwand, "in Folge gezockt!", 156, 2, FB(255, 153, 51), -1);
+    if (grossModus()) grossZeile(*leinwand, w == 1 ? "Woche!" : "Wochen!", 176, 1, FB(255, 255, 255));
+    else {
+      schrift(*leinwand, w == 1 ? "Woche" : "Wochen", 122, 3, FB(255, 255, 255), -1);
+      schrift(*leinwand, "in Folge gezockt!", 156, 2, FB(255, 153, 51), -1);
+    }
     leinwandZeigen();
     for (int i = 0; i < RING_LEDS; i++) ring.setPixelColor(i, ring.Color(180 + random(75), 40 + random(60), 0));
     ring.show();
@@ -342,8 +345,9 @@ void extrasSchleife() {
   }
   if (serieFeier) { serieFeiern(); return; }
   if (istNacht() || !uhrzeit()) return;
-  if (cfg.news && faellig(spieleNaechste)) spieleHolen();
-  if (cfg.news && spielAnzahl && millis() - newsLetzte >= cfg.news * 60000UL) {
+  bool news = cfg.news && !grossModus();  // "Sehr gross" zeigt nur das Wichtigste
+  if (news && faellig(spieleNaechste)) spieleHolen();
+  if (news && spielAnzahl && millis() - newsLetzte >= cfg.news * 60000UL) {
     newsLetzte = millis();
     newsZeigen();
     return;

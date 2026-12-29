@@ -471,12 +471,13 @@ void hdRuheText(GFXcanvas8& c, uint32_t t, const String& name, const String& zei
 }
 
 // ---------- Gesendet im HD-Stil: der Jaeger erklimmt einen Haken aus Blut ----------
+void grossGesendet(GFXcanvas8& c);  // in ruhebild.ino
 void gesendetHdMalen(uint32_t t) {
   GFXcanvas8& c = *leinwand;
   hdPalette(0);
   uint8_t* p = c.getBuffer();
   for (int i = 0; i < 240 * 240; i++) p[i] = lutDunkel[HD_BLUTMOND_PIX[i]];
-  hdText(c, HD_TITEL, "Gesendet!", -1, 40, R_ELFENBEIN, 2);
+  if (!grossModus()) hdText(c, HD_TITEL, "Gesendet!", -1, 40, R_ELFENBEIN, 2);
   const int AX = 52, AY = 126, VX = 98, VY = 172, TX = 190, TY = 80;
   dickeLinie(c, AX, AY, VX, VY, 18, R_BLUTDUNKEL);
   dickeLinie(c, VX, VY, TX, TY, 18, R_BLUTDUNKEL);
@@ -503,6 +504,7 @@ void gesendetHdMalen(uint32_t t) {
   int jx = VX + (TX - VX) * pos, jy = VY + (TY - VY) * pos - 8;
   hdJaeger(c, jx, jy, u < 6000 ? 0 : (u < 8500 ? 5 : 4), u, t);
   if (u >= 6000 && u < 6600) blutSpritzer(c, jx + 6, jy - 58, (u - 6000) / 600.0f, 8, 3, 1);
+  if (grossModus()) { grossGesendet(c); return; }
   hdZeile(c, "Warte auf Antwort ...", 200, R_ELFENBEIN);
   knopfBild(c, "kurz: abbrechen", 26, 210, FB(102, 102, 102));
 }

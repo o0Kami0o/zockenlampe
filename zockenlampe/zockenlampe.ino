@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.15.0"
+#define FW_VERSION "1.16.0"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -84,7 +84,7 @@ struct Config {
   uint8_t ringHell;            // 0..255
   bool ton, tonNacht;          // Ton an / nachts stumm
   String meinStatus;           // erscheint beim anderen: zockt, gleich, keine_zeit, schlaeft, "" = nichts
-  String uhr;                  // Uhr im Ruhebild: gross, klein, analog
+  String uhr;                  // Uhr im Ruhebild: gross, klein, analog; riesig = ganze Anzeige sehr gross (gross.h)
   String klang;                // Klang der Benachrichtigungen: standard, retro, sanft, nuke, eigen
   String melodie;              // eigene Tonfolge: "Hz,ms,Hz,ms,..." (Hz 0 = Pause)
   String cdName;               // Countdown: Name des Spiels (leer = aus)
@@ -98,6 +98,7 @@ struct Config {
   String dcToken, dcUser;      // Discord-Bot-Token und Discord-ID des anderen (leer = aus), siehe DISCORD-BOT.md
 };
 Config cfg;
+bool grossModus() { return cfg.uhr == "riesig"; }
 // Alle Text-Einstellungen: Schluessel im Speicher, Name in App und Status, Feld, Vorgabe, hoechste Laenge (0 = egal), Art.
 // Nur Felder mit C_STATUS stehen im Status. Passwoerter und Tokens duerfen das nie bekommen.
 enum { C_STATUS = 1, C_SERVER = 2, C_NEUSTART = 4, C_DISCORD = 8, C_KLANG = 16, C_WETTER = 32 };
@@ -927,7 +928,7 @@ bool update(const char* url, const char* sha) {
   logf("Update von %s\n", url);
   platzSchaffen();
   tft.fillScreen(ST77XX_BLACK);
-  textMitte("Update...", 90, 3);
+  textMitte("Update...", 80, 4);
   tft.drawRect(18, 148, 204, 20, ST77XX_WHITE);
   ringSetzen(ring.Color(255, 120, 0), true);
 
@@ -981,7 +982,7 @@ bool update(const char* url, const char* sha) {
   if (!pruef.toString().equalsIgnoreCase(sha)) return fehler("Pruefsumme falsch");
   if (!Update.end(true)) return fehler("Update unvollstaendig");
 
-  textMitte("Neustart", 190, 2);
+  textMitte("Neustart", 190, 4);
   logf("Update ok, Neustart\n");
   mqtt.disconnect();
   delay(500);
@@ -1180,7 +1181,7 @@ void wlanEinrichten(bool erzwingen) {
     tft.fillScreen(0x780F);
     textMitte("Einrichten", 26, 3);
     textUmbruch("Mit dem Handy ins WLAN", 80, 2, 2);
-    textMitte(ap, 125, 2, ST77XX_YELLOW);
+    textMitte(ap, 122, 3, ST77XX_YELLOW);
     textUmbruch("gehen, WLAN waehlen und Felder ausfuellen", 160, 2, 3);
     ringSetzen(ring.Color(160, 0, 255), true);
   });
@@ -1226,6 +1227,17 @@ void setup() {
   tft.cp437(true);
 
   cfgLaden("cfg", cfg);
+  // Lampe 2 startet ab 1.16.0 einmalig mit "Sehr gross" und hellerem Display, danach gilt die App
+  prefs.begin("sys", true);
+  bool grossOffen = cfg.nr == 2 && !prefs.getBool("gross16", false);
+  prefs.end();
+  if (grossOffen) {
+    cfg.uhr = "riesig";
+    cfg.hell = 255;
+    cfg.hellNacht = max<uint8_t>(cfg.hellNacht, 80);
+    cfgSpeichern("cfg", cfg);
+    sysFlag("gross16", true);
+  }
   { // Absturz-Schutz: nach einem Absturz mit HD-Hintergrund erst einmal die Pixel-Jagd zeigen (nur bis zum Neustart)
     esp_reset_reason_t g = esp_reset_reason();
     if ((g == ESP_RST_PANIC || g == ESP_RST_TASK_WDT || g == ESP_RST_INT_WDT || g == ESP_RST_WDT) && cfg.hg.startsWith("hd_")) {
