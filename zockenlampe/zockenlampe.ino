@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.16.1"
+#define FW_VERSION "1.16.2"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -924,6 +924,33 @@ bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach
   return url.startsWith("https") ? http.begin(sicher, url) : http.begin(einfach, url);
 }
 
+// GET mit bis zu 3 Versuchen: auf Lampe 2 kam die Verbindung immer wieder nicht zustande (HTTP -1)
+int holen(HTTPClient& http, WiFiClientSecure& sicher) {
+  int code = 0;
+  for (int i = 1; i <= 3; i++) {
+    if (i > 1) delay(2000);
+    esp_task_wdt_reset();
+    uint32_t start = millis(), frei = ESP.getFreeHeap(), block = ESP.getMaxAllocHeap();
+    code = http.GET();
+    if (code >= 0) break;
+    char grund[80] = "";
+    int tls = sicher.lastError(grund, sizeof(grund));
+    logf("Versuch %d: HTTP %d nach %lu ms, TLS %d %s (vorher frei %lu, Block %lu)\n", i, code,
+         (unsigned long)(millis() - start), tls, grund, (unsigned long)frei, (unsigned long)block);
+  }
+  return code;
+}
+
+// Notweg: neu starten und gleich nach dem Start laden, bevor MQTT und Discord Speicher belegen.
+// Nur einmal (updateNachStart) und nur, wenn das Internet sonst geht (MQTT verbunden).
+void neustartFuerUpdate(int code) {
+  if (code >= 0 || modus != RUHE || updateNachStart || !mqtt.connected()) return;
+  logf("Update: Neustart, dann sofort laden\n");
+  sysFlag("updStart", true);
+  delay(300);
+  ESP.restart();
+}
+
 bool update(const char* url, const char* sha) {
   logf("Update von %s\n", url);
   platzSchaffen();
@@ -947,10 +974,11 @@ bool update(const char* url, const char* sha) {
   WiFiClient einfach;
   HTTPClient http;
   if (!httpOeffnen(http, sicher, einfach, url)) return fehler("Link ungueltig");
-  int code = http.GET();
+  int code = holen(http, sicher);
   if (code != 200) {
-    logf("Update: HTTP %d (groesster freier Block %u)\n", code, ESP.getMaxAllocHeap());
+    logf("Update: HTTP %d\n", code);
     http.end();
+    neustartFuerUpdate(code);
     return fehler("Download fehlgeschlagen");
   }
   int gesamt = http.getSize();
@@ -1023,18 +1051,11 @@ bool manifestPruefenJetzt(bool installieren, String& url, String& sha) {
   WiFiClient einfach;
   HTTPClient http;
   if (!httpOeffnen(http, sicher, einfach, cfg.manifest)) { logf("Update-Liste: Link ungueltig\n"); return false; }
-  int code = http.GET();
+  int code = holen(http, sicher);
   if (code != 200) {
-    logf("Update-Liste: HTTP %d (groesster freier Block %u)\n", code, ESP.getMaxAllocHeap());
+    logf("Update-Liste: HTTP %d\n", code);
     http.end();
-    // Scheitert meist, weil der Speicher nach langer Laufzeit zerstueckelt ist (TLS braucht ~45 KB am Stueck).
-    // Dann neu starten und gleich nach dem Start pruefen, bevor MQTT und Discord Speicher belegen. Nur einmal je Versuch.
-    if (code < 0 && installieren && modus == RUHE && !updateNachStart && ESP.getMaxAllocHeap() < 50000) {
-      logf("Update-Liste: Neustart, dann sofort pruefen\n");
-      sysFlag("updStart", true);
-      delay(300);
-      ESP.restart();
-    }
+    if (installieren) neustartFuerUpdate(code);
     return false;
   }
   JsonDocument d;
