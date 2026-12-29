@@ -924,7 +924,8 @@ bool httpOeffnen(HTTPClient& http, WiFiClientSecure& sicher, WiFiClient& einfach
   return url.startsWith("https") ? http.begin(sicher, url) : http.begin(einfach, url);
 }
 
-// GET mit bis zu 3 Versuchen: auf Lampe 2 kam die Verbindung immer wieder nicht zustande (HTTP -1)
+// GET mit bis zu 3 Versuchen: in Kims WLAN wird der erste Verbindungsaufbau oft abgebrochen
+// (TLS -80 = Verbindung zurueckgesetzt), der zweite klappt
 int holen(HTTPClient& http, WiFiClientSecure& sicher) {
   int code = 0;
   for (int i = 1; i <= 3; i++) {
@@ -1037,8 +1038,7 @@ bool manifestPruefen(bool installieren) {
   platzSchaffen();
   String url, sha;
   bool ok = manifestPruefenJetzt(installieren, url, sha);
-  // Erst hier laden: die Verbindung zur Liste ist jetzt zu. Zwei verschluesselte Verbindungen
-  // neben MQTT passten auf Lampe 2 vermutlich nicht in den Speicher ("Download fehlgeschlagen").
+  // Erst hier laden: die Verbindung zur Liste ist jetzt zu, das spart ~45 KB Speicher.
   if (url.length()) return update(url.c_str(), sha.c_str());
   platzZurueck();
   return ok;
