@@ -16,7 +16,7 @@
 //   T/lampeX/status  Zustand (bleibt gespeichert)
 //   T/lampeX/cmd     Befehle, siehe befehlEmpfangen()
 
-#define FW_VERSION "1.16.0"
+#define FW_VERSION "1.16.1"
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -948,7 +948,11 @@ bool update(const char* url, const char* sha) {
   HTTPClient http;
   if (!httpOeffnen(http, sicher, einfach, url)) return fehler("Link ungueltig");
   int code = http.GET();
-  if (code != 200) { http.end(); return fehler("Download fehlgeschlagen"); }
+  if (code != 200) {
+    logf("Update: HTTP %d (groesster freier Block %u)\n", code, ESP.getMaxAllocHeap());
+    http.end();
+    return fehler("Download fehlgeschlagen");
+  }
   int gesamt = http.getSize();
   if (!Update.begin(gesamt > 0 ? gesamt : UPDATE_SIZE_UNKNOWN)) { http.end(); return fehler("zu gross"); }
 
@@ -1003,11 +1007,16 @@ int versionVergleich(const char* a, const char* b) {
 // Funktioniert auch, wenn der MQTT-Server weg ist.
 bool manifestPruefen(bool installieren) {
   platzSchaffen();
-  bool ok = manifestPruefenJetzt(installieren);
+  String url, sha;
+  bool ok = manifestPruefenJetzt(installieren, url, sha);
+  // Erst hier laden: die Verbindung zur Liste ist jetzt zu. Zwei verschluesselte Verbindungen
+  // neben MQTT passten auf Lampe 2 vermutlich nicht in den Speicher ("Download fehlgeschlagen").
+  if (url.length()) return update(url.c_str(), sha.c_str());
   platzZurueck();
   return ok;
 }
-bool manifestPruefenJetzt(bool installieren) {
+// Neue Version gefunden: url und sha sind danach gefuellt
+bool manifestPruefenJetzt(bool installieren, String& url, String& sha) {
   logf("Update-Liste pruefen: %s\n", cfg.manifest.c_str());
   if (!cfg.manifest.length() || WiFi.status() != WL_CONNECTED) { logf("Update-Liste: kein Link oder kein WLAN\n"); return false; }
   WiFiClientSecure sicher;
@@ -1038,7 +1047,7 @@ bool manifestPruefenJetzt(bool installieren) {
   // Nur neuere Versionen installieren. Zurueckstufen nur, wenn die Liste "erzwingen": true enthaelt.
   bool neuer = versionVergleich(v, FW_VERSION) > 0;
   bool erzwingen = (d["erzwingen"] | false) && strcmp(v, FW_VERSION) != 0;
-  if (installieren && strlen(v) && (neuer || erzwingen)) return update(d["url"] | "", d["sha256"] | "");
+  if (installieren && strlen(v) && (neuer || erzwingen)) { url = d["url"] | ""; sha = d["sha256"] | ""; }
   return true;
 }
 
